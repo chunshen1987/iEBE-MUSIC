@@ -2,18 +2,27 @@
 
 - **Date** 2026-11-27
 - **Baseline revision** `160c513`
-- **Scope** Make the Open Science Grid EL9 and Ubuntu iEBE-MUSIC images usable for CUDA development and execution on NVIDIA GPU hosts. [EL9 Dockerfile](../docker/Dockerfile) · [Ubuntu Dockerfile](../docker/Dockerfile_ubuntu) · [Build and run instructions](../docker/README.md)
+- **Scope** Provide separate CPU and CUDA images for Open Science Grid EL9 and Ubuntu. [Build and run instructions](../docker/README.md)
 
-The main Dockerfile accepts `CUDA_TOOLKIT_VERSION` as a package series such as `12-8`. It uses NVIDIA's RHEL 9 repository for the build architecture to install the compiler and the development and runtime libraries. It adds the toolkit's shared libraries to the loader cache and checks `nvcc` during the CUDA build. The GPU driver comes from the host. [NVIDIA RHEL 9 x86-64 repository](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/) · [NVIDIA RHEL 9 ARM server repository](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/sbsa/)
+The CPU definitions use the original bases and install steps. The original EL9 file is now `Dockerfile_osg`. Each dedicated CUDA Dockerfile builds with CUDA enabled by default.
 
-The Ubuntu Dockerfile accepts `UBUNTU_BASE_IMAGE`, which defaults to `ubuntu:22.04`. The documented CUDA build uses `nvidia/cuda:12.8.2-devel-ubuntu22.04` to keep the same Ubuntu release and provide the toolkit, compiler, headers, and common CUDA libraries. The CUDA version is specified at build time so it can be matched to the target cluster's GPU and driver. The NVIDIA driver and Docker GPU integration are supplied by the host. CUDA availability in the image leaves the simulation packages using their existing build options. [NVIDIA CUDA image tags](https://gitlab.com/nvidia/container-images/cuda/blob/master/doc/supported-tags.md) · [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/sample-workload.html)
+| Build | Dockerfile | Published tag |
+| --- | --- | --- |
+| Open Science Grid EL9 CPU | [Dockerfile_osg](../docker/Dockerfile_osg) | `osg-<ref>` |
+| Ubuntu CPU | [Dockerfile_ubuntu](../docker/Dockerfile_ubuntu) | `ubuntu-<ref>` |
+| Open Science Grid EL9 CUDA | [Dockerfile_osg_cuda](../docker/Dockerfile_osg_cuda) | `osg-cuda-<ref>` |
+| Ubuntu CUDA | [Dockerfile_ubuntu_cuda](../docker/Dockerfile_ubuntu_cuda) | `ubuntu-cuda-<ref>` |
+
+Both publish workflows use the four variants. The EL9 CPU image retains the plain `<ref>` tag for compatibility. Branch pushes to `main` and `dev` use the branch workflow, and tag pushes use the tag workflow. [Branch workflow](../.github/workflows/docker-publish.yml) · [Tag workflow](../.github/workflows/docker-publish-tags.yml)
+
+The EL9 CUDA Dockerfile defaults to the `12-8` package series and selects NVIDIA's RHEL 9 repository for the build architecture. It installs the compiler and development and runtime libraries, adds the toolkit libraries to the loader cache, and checks `nvcc`. The Ubuntu CUDA Dockerfile defaults to `nvidia/cuda:12.8.2-devel-ubuntu22.04` and checks `nvcc` before building the framework. NVIDIA drivers and Docker GPU integration come from the host. The simulation packages use their existing build options. [NVIDIA RHEL 9 x86-64 repository](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/) · [NVIDIA RHEL 9 ARM server repository](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/sbsa/) · [NVIDIA CUDA image tags](https://gitlab.com/nvidia/container-images/cuda/blob/master/doc/supported-tags.md) · [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/sample-workload.html)
 
 ## GPU smoke test
 
-After building `iebe-music:osg-cuda12.8` or `iebe-music:cuda12.8`, run the following on an NVIDIA GPU host with the corresponding image tag. The test uses the shared CUDA runtime, compiles for the visible GPU, launches a kernel, and verifies the value it writes. [CUDA compiler options](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-compiler-driver-nvcc/index.html#gpu-architecture-arch)
+After building `iebe-music:osg-cuda-local` or `iebe-music:ubuntu-cuda-local`, run the following on an NVIDIA GPU host with the corresponding image tag. The test uses the shared CUDA runtime, compiles for the visible GPU, launches a kernel, and verifies the value it writes. [CUDA compiler options](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-compiler-driver-nvcc/index.html#gpu-architecture-arch)
 
 ```bash
-docker run --rm --gpus all -i iebe-music:osg-cuda12.8 bash -se <<'BASH'
+docker run --rm --gpus all -i iebe-music:osg-cuda-local bash -se <<'BASH'
 cd "$(mktemp -d)"
 cat > smoke.cu <<'CUDA'
 #include <cuda_runtime.h>
@@ -50,4 +59,4 @@ BASH
 
 ## Verification and limits
 
-Confirmed the Ubuntu base tag and the EL9 CUDA package series in NVIDIA's listings. Stub commands exercised the default EL9 build, both architecture selections, and failure propagation when downloading the repository file. The documented shell commands passed syntax checks. The workspace has no container engine or `nvcc`, and `nvidia-smi` could not communicate with the driver. Both image builds and GPU kernel execution remain unverified. [NVIDIA CUDA registry listing](https://hub.docker.com/r/nvidia/cuda/tags?name=ubuntu22.04&page=1&page_size=100)
+The CPU definitions match their pre-CUDA versions. Local checks cover CUDA installer syntax, repository selection and error propagation with stub commands, and the workflow-to-Dockerfile and tag mappings. NVIDIA's listings confirm the Ubuntu base tag and EL9 package series. Docker builds, image publication, and GPU kernel execution remain unverified in this workspace. [NVIDIA CUDA registry listing](https://hub.docker.com/r/nvidia/cuda/tags?name=ubuntu22.04&page=1&page_size=100)

@@ -25,27 +25,25 @@ RUN yum -y install \
         && \
     yum clean all
 
-# Opt in with a CUDA package series such as 12-8.
-ARG CUDA_TOOLKIT_VERSION
+# Select a CUDA toolkit package series.
+ARG CUDA_TOOLKIT_VERSION=12-8
 ENV PATH=/usr/local/cuda/bin:${PATH}
 RUN set -e; \
-    if [ -n "${CUDA_TOOLKIT_VERSION}" ]; then \
-        case "$(uname -m)" in \
-            x86_64) cuda_arch=x86_64 ;; \
-            aarch64) cuda_arch=sbsa ;; \
-            *) echo 'No CUDA repository for this architecture' >&2; exit 1 ;; \
-        esac; \
-        wget -q -O /etc/yum.repos.d/nvidia-cuda.repo \
-            "https://developer.download.nvidia.com/compute/cuda/repos/rhel9/${cuda_arch}/cuda-rhel9.repo"; \
-        yum -y --setopt=install_weak_deps=False install \
-            "cuda-compiler-${CUDA_TOOLKIT_VERSION}" \
-            "cuda-libraries-${CUDA_TOOLKIT_VERSION}" \
-            "cuda-libraries-devel-${CUDA_TOOLKIT_VERSION}"; \
-        printf '%s\n' /usr/local/cuda/lib64 > /etc/ld.so.conf.d/iebe-cuda.conf; \
-        ldconfig; \
-        nvcc --version; \
-        yum clean all; \
-    fi
+    case "$(uname -m)" in \
+        x86_64) cuda_arch=x86_64 ;; \
+        aarch64) cuda_arch=sbsa ;; \
+        *) echo 'No CUDA repository for this architecture' >&2; exit 1 ;; \
+    esac; \
+    wget -q -O /etc/yum.repos.d/nvidia-cuda.repo \
+        "https://developer.download.nvidia.com/compute/cuda/repos/rhel9/${cuda_arch}/cuda-rhel9.repo"; \
+    yum -y --setopt=install_weak_deps=False install \
+        "cuda-compiler-${CUDA_TOOLKIT_VERSION}" \
+        "cuda-libraries-${CUDA_TOOLKIT_VERSION}" \
+        "cuda-libraries-devel-${CUDA_TOOLKIT_VERSION}"; \
+    printf '%s\n' /usr/local/cuda/lib64 > /etc/ld.so.conf.d/iebe-cuda.conf; \
+    ldconfig; \
+    nvcc --version; \
+    yum clean all
 
 # Install pre-reqs python packages
 RUN python3 -m pip install --upgrade pip && \

@@ -13,14 +13,14 @@ command,
 
 .. code-block:: bash
 
-    docker build -t iebe-music .
+    docker build -f docker/Dockerfile_osg -t iebe-music:osg-local docker
 
 2. Run iEBE-MUSIC
 The docker container has ready compiled all the software packages for iEBE-MUSIC.
 
 .. code-block:: bash
 
-    docker run -it --name myiEBE chunshen1987/iebe-music:latest
+    docker run -it --name myiEBE chunshen1987/iebe-music:osg-dev
 
 3. To delete all the Docker images in your laptop
 
