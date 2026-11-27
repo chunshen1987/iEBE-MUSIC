@@ -35,8 +35,9 @@ RUN python3 -m pip install --upgrade pip && \
 ENV HOME /opt/
 
 # download and compile the iEBE-MUSIC framework
+ARG IEBE_MUSIC_REF=devGPU
 RUN cd ${HOME} \
-&& git clone --depth=1 https://github.com/chunshen1987/iEBE-MUSIC -b dev \
+&& git clone --depth=1 --branch "${IEBE_MUSIC_REF}" https://github.com/chunshen1987/iEBE-MUSIC \
 && cd iEBE-MUSIC/codes \
 && ./get_code_packages.sh \
 && ./compile_code_packages.sh \

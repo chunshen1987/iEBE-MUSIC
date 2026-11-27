@@ -48,6 +48,12 @@ docker run --rm -it --gpus all \
     --mount type=bind,src="$PWD",dst=/work -w /work iebe-music:osg-cuda-local bash
 ```
 
+### Source branch
+
+Local builds of all four variants use the GitHub branch `devGPU` by default.
+Pass `--build-arg IEBE_MUSIC_REF=<branch-or-tag>` to build a different ref.
+GitHub Actions builds the branch or tag that triggered the run.
+
 ### Published tags
 
 Each published branch or release ref has four variant tags. The OSG CPU

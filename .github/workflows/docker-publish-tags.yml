@@ -44,6 +44,8 @@ jobs:
           context: ./docker
           file: ./docker/${{ matrix.dockerfile }}
           push: true
+          build-args: |
+            IEBE_MUSIC_REF=${{ github.ref_name }}
           tags: |
             ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ github.ref_name }}
             ${{ matrix.variant == 'osg' && format('{0}:{1}', env.IMAGE_NAME, github.ref_name) || '' }}
