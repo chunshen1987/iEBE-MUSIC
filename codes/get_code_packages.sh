@@ -17,7 +17,7 @@ get_pinned() {
 
 # download 3DMCGlauber
 get_pinned https://github.com/chunshen1987/3dMCGlauber \
-    57f25a066bb37cb5b29ac3d912f33fb6a5085ed0 3dMCGlauber_code
+    4932149d7f92aadbbe4472017537064e7f9eb958 3dMCGlauber_code
 
 # download IPGlasma (devel branch)
 get_pinned https://github.com/schenke/ipglasma \
@@ -27,13 +27,13 @@ get_pinned https://github.com/schenke/ipglasma \
 get_pinned https://github.com/chunshen1987/KoMPoST \
     ad5fe9d3b26434bb1d5c29820499ef26808b5a47 kompost_code
 
-# download MUSIC (main branch)
+# download MUSIC (gpu branch)
 get_pinned https://github.com/MUSIC-fluid/MUSIC \
-    febb2ab687dab86a8d2593daad9760560a27376b MUSIC_code
+    a3cd20da04b46d116af7c46599aed00b44e0856f MUSIC_code
 
 # download iSS particle sampler (dev branch)
 get_pinned https://github.com/chunshen1987/iSS \
-    7e1a7a698967b7824b06788c82753f43d44431bb iSS_code
+    fcfc5c27047aac68acd4adb883249bcdbcb0447b iSS_code
 
 # download photonEmission wrapper
 get_pinned https://github.com/chunshen1987/photonEmission_hydroInterface \
@@ -43,9 +43,9 @@ get_pinned https://github.com/chunshen1987/photonEmission_hydroInterface \
 get_pinned https://Chunshen1987@bitbucket.org/Chunshen1987/urqmd_afterburner.git \
     09eeac28b5861d68d166c1f89b2e97e0a0ebfe8f urqmd_code
 
-# download hadronic afterner (main branch)
+# download hadronic afterner (dev branch)
 get_pinned https://github.com/chunshen1987/hadronic_afterburner_toolkit \
-    85d748bc4f22cfca94e84aa45b6f918c767924a9 hadronic_afterburner_toolkit_code
+    bd15f0283bcc835a89271bfa2b8ab0d1c6382234 hadronic_afterburner_toolkit_code
 
 # download nucleus configurations for 3D-Glauber
 (cd 3dMCGlauber_code/tables; bash download_nucleusTables.sh;)
