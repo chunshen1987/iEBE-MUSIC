@@ -19,7 +19,34 @@ The EL9 CUDA Dockerfile defaults to the `12-8` package series and selects NVIDIA
 
 ## Building MUSIC with CUDA
 
-The compile script uses the pinned MUSIC checkout's `-Dcuda=ON` option when `nvcc` is on `PATH`. It passes `70;80` to CMake by default for NVIDIA V100 and A100, so image builds can compile without a visible GPU. A numeric CMake architecture emits both native code and PTX. Set `CUDAARCHS` to a semicolon-separated architecture list for a particular deployment, such as `80;90` for A100 and H100. Compiling for V100 requires a toolkit with Volta support, such as CUDA 12.8 used by the default images. For a CUDA 13.x build targeting only A100, set `CUDAARCHS=80` before running the compile script. MUSIC uses CUDA at runtime when `music_dict["gpu_backend"] = 3`. [MUSIC CUDA build notes](https://github.com/MUSIC-fluid/MUSIC/blob/a3cd20da04b46d116af7c46599aed00b44e0856f/doc/gpu_porting_phase7_cuda.md) · [CMake CUDA architecture options](https://cmake.org/cmake/help/v3.22/prop_tgt/CUDA_ARCHITECTURES.html) · [NVIDIA V100 compute capability](https://developer.nvidia.com/cuda/gpus/legacy) · [NVIDIA A100 compute capability](https://developer.nvidia.com/cuda/gpus) · [CUDA 13.0 release notes](https://docs.nvidia.com/cuda/archive/13.0.0/cuda-toolkit-release-notes/index.html)
+The compile script uses the pinned MUSIC checkout's `-Dcuda=ON` option when `nvcc` is on `PATH`. It passes `70;80` to CMake by default for NVIDIA V100 and A100, so image builds can compile without a visible GPU. A numeric CMake architecture emits both native code and PTX. Set `CUDAARCHS` to a semicolon-separated architecture list for a particular deployment, such as `80;90` for A100 and H100. Compiling for V100 requires a toolkit with Volta support, such as CUDA 12.8 used by the default images. For a CUDA 13.x build targeting only A100, set `CUDAARCHS=80` before running the compile script. MUSIC uses CUDA at runtime when `music_dict["gpu_backend"] = 3`. [MUSIC CUDA build notes](https://github.com/MUSIC-fluid/MUSIC/blob/e60244a39e5a984802a6dc81a2fea26a84bfe06b/doc/gpu_porting_phase7_cuda.md) · [CMake CUDA architecture options](https://cmake.org/cmake/help/v3.22/prop_tgt/CUDA_ARCHITECTURES.html) · [NVIDIA V100 compute capability](https://developer.nvidia.com/cuda/gpus/legacy) · [NVIDIA A100 compute capability](https://developer.nvidia.com/cuda/gpus) · [CUDA 13.0 release notes](https://docs.nvidia.com/cuda/archive/13.0.0/cuda-toolkit-release-notes/index.html)
+
+## Running MUSIC in CUDA single precision
+
+Set `music_dict["gpu_backend"] = 3` and `music_dict["gpu_float"] = 1` in
+the job's Python parameter file. For direct MUSIC runs, use `gpu_backend 3`
+and `gpu_float 1` in the MUSIC input. The precision setting selects FP32
+for MUSIC's device computation. A temporary parameter-generation check
+confirmed that both settings reached the generated MUSIC input. [MUSIC CUDA build and validation notes](https://github.com/MUSIC-fluid/MUSIC/blob/e60244a39e5a984802a6dc81a2fea26a84bfe06b/doc/gpu_porting_phase7_cuda.md)
+
+## Checking MUSIC completion
+
+The driver now uses the exit status returned by the MUSIC launcher. A zero
+status with a nonempty hydro surface and MUSIC input produces a `.complete`
+marker in the collected hydro directory. A restart checks that marker and
+the required outputs. Legacy hydro directories without a marker are rerun
+when a saved hydro result is needed. [Hydro driver](../codes/hydro_plus_UrQMD_driver.py)
+
+MUSIC is pinned to `e60244a39e5a984802a6dc81a2fea26a84bfe06b` from its `gpu` branch.
+The upstream revision returns a failure status when evolution reaches the
+time limit with freeze-out enabled. Intentional fixed-duration runs with
+freeze-out disabled still return success. Source inspection confirmed
+that the upstream evolution and main program include the changes tested
+locally. The CPU verification returned exit 1 for truncated freeze-out and
+exit 0 for both a completed freeze-out run and a fixed-duration run.
+Workflow tests cover successful exits with arbitrary diagnostics, failed
+exits with success-like logs, missing outputs, and marker-based checkpoint
+reuse. [Upstream evolution code](https://github.com/MUSIC-fluid/MUSIC/blob/e60244a39e5a984802a6dc81a2fea26a84bfe06b/src/evolve.cpp) · [Upstream exit status propagation](https://github.com/MUSIC-fluid/MUSIC/blob/e60244a39e5a984802a6dc81a2fea26a84bfe06b/src/main.cpp) · [Workflow tests](../tests/test_hydro_workflow.py)
 
 ## GPU smoke test
 

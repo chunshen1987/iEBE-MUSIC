@@ -268,19 +268,11 @@ def stage_input_link(source, destination):
     destination.symlink_to(Path(source).resolve())
 
 
-def hydro_finished(folder):
-    """Check MUSIC's completion message and the inputs needed downstream."""
-    try:
-        with open(path.join(folder, "run.log"), encoding="utf-8",
-                  errors="replace") as log:
-            last_fields = []
-            for line in log:
-                if line.strip():
-                    last_fields = line.split()
-    except OSError:
-        return False
-    return (last_fields[3:4] == ["Finished."]
-            and hydro_surface_file(folder) is not None
+def hydro_finished(folder, exit_status=None):
+    """Validate a fresh exit status or the completion record from a prior run."""
+    completed = (path.isfile(path.join(folder, STAGE_COMPLETE))
+                 if exit_status is None else exit_status == 0)
+    return (completed and hydro_surface_file(folder) is not None
             and nonempty_file(path.join(folder, "music_input")))
 
 
@@ -298,8 +290,9 @@ def run_hydro_event(final_results_folder, event_id):
     shutil.rmtree(local_results, ignore_errors=True)
     print(f"[{time.asctime()}] Playing MUSIC ...", flush=True)
     status = call(["bash", "./run_hydro.sh"])
-    success = status == 0 and hydro_finished(local_results)
+    success = hydro_finished(local_results, status)
     if success:
+        Path(local_results, STAGE_COMPLETE).touch()
         shutil.move(local_results, results_folder)
     return success, hydro_folder_name
 

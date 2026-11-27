@@ -29,7 +29,7 @@ get_pinned https://github.com/chunshen1987/KoMPoST \
 
 # download MUSIC (gpu branch)
 get_pinned https://github.com/MUSIC-fluid/MUSIC \
-    a3cd20da04b46d116af7c46599aed00b44e0856f MUSIC_code
+    e60244a39e5a984802a6dc81a2fea26a84bfe06b MUSIC_code
 
 # download iSS particle sampler (dev branch)
 get_pinned https://github.com/chunshen1987/iSS \

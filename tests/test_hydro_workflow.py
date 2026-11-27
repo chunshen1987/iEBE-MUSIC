@@ -71,7 +71,7 @@ test -s initial/strings.dat || test -s initial/epsilon-u-Hydro.dat || exit 9
 printf 'surface' > surface.dat
 printf 'start time' > music_input
 printf 'grid' > evolution_all_xyeta.dat
-echo 'MUSIC run is Finished.'
+echo 'MUSIC solver diagnostic'
 """)
         self.executable("MUSIC/sweeper.sh", """
 mkdir "$1"
@@ -144,8 +144,7 @@ printf '0.25\n' > rapidity_shift.dat
         self.write("EVENT_RESULTS_0/spectators_0.dat", "3 4\n")
         self.write("EVENT_RESULTS_0/binaryCollisions_event_0.dat", "5 6\n")
         self.write("EVENT_RESULTS_0/rapidity_shift.dat", "0.25\n")
-        self.write("EVENT_RESULTS_0/hydro_results_0/run.log",
-                   "MUSIC run is Finished.\n")
+        self.write(f"EVENT_RESULTS_0/hydro_results_0/{driver.STAGE_COMPLETE}", "")
         self.write("EVENT_RESULTS_0/hydro_results_0/surface.dat", "surface")
         self.write("EVENT_RESULTS_0/hydro_results_0/music_input", "music input")
         with working_directory(self.job), self.assertRaises(SystemExit) as exit:
@@ -176,8 +175,14 @@ printf '0.25\n' > rapidity_shift.dat
             strings = source.create_dataset("strings_event_0.dat",
                                             data=np.arange(21).reshape(1, 21))
             strings.attrs["header"] = np.bytes_("# test")
-        self.write("EVENT_RESULTS_0/hydro_results_0/run.log", "\n")
+        hydro = self.event / "hydro_results_0"
+        self.write("EVENT_RESULTS_0/hydro_results_0/run.log",
+                   "MUSIC run is Finished.\n")
+        self.write("EVENT_RESULTS_0/hydro_results_0/surface.dat", "legacy surface")
+        self.write("EVENT_RESULTS_0/hydro_results_0/music_input", "legacy parameters")
         self.assert_exit(self.submit(database=database), 0)
+        self.assertEqual((hydro / "surface.dat").read_text(), "surface")
+        self.assertTrue((hydro / driver.STAGE_COMPLETE).is_file())
         staged = np.loadtxt(self.job / "MUSIC/initial/strings.dat")
         np.testing.assert_array_equal(staged, np.arange(21))
 
@@ -188,8 +193,7 @@ printf '0.25\n' > rapidity_shift.dat
         self.write("EVENT_RESULTS_0/strings_0.dat", "old collision")
         self.write("EVENT_RESULTS_0/spectators_0.dat", "old spectators")
         self.write("EVENT_RESULTS_0/binaryCollisions_event_0.dat", "old binary")
-        self.write("EVENT_RESULTS_0/hydro_results_0/run.log",
-                   "MUSIC run is Finished.\n")
+        self.write(f"EVENT_RESULTS_0/hydro_results_0/{driver.STAGE_COMPLETE}", "")
         self.write("EVENT_RESULTS_0/hydro_results_0/surface.dat", "old surface")
         self.write("EVENT_RESULTS_0/hydro_results_0/music_input", "old parameters")
         self.write("EVENT_RESULTS_0/particle_list_0.bin", "old particle list")
@@ -291,6 +295,21 @@ printf '1' > particle_samples.bin
         with h5py.File(self.archive) as output:
             self.assertIn(Path(aux).name, output["spvn_results_0"])
 
+    def test_hydro_completion_uses_exit_status_or_a_saved_marker(self):
+        hydro = self.job / "MUSIC/hydro_results"
+        self.write("MUSIC/hydro_results/surface.dat", "surface")
+        self.write("MUSIC/hydro_results/music_input", "music input")
+        self.assertTrue(driver.hydro_finished(hydro, exit_status=0))
+        self.assertFalse(driver.hydro_finished(hydro))
+        self.assertFalse(driver.hydro_finished(hydro, exit_status=9))
+
+        (hydro / driver.STAGE_COMPLETE).touch()
+        self.assertTrue(driver.hydro_finished(hydro))
+        self.assertFalse(driver.hydro_finished(hydro, exit_status=9))
+        (hydro / "music_input").unlink()
+        self.assertFalse(driver.hydro_finished(hydro))
+        self.assertFalse(driver.hydro_finished(hydro, exit_status=0))
+
     def test_missing_surface_fails_event_without_traceback(self):
         self.glauber()
         self.executable("MUSIC/MUSIChydro", """
@@ -305,7 +324,7 @@ echo 'MUSIC run is Finished.'
         self.glauber()
         hydro = self.job / "MUSIC/MUSIChydro"
         with hydro.open("a") as script:
-            script.write("exit 9\n")
+            script.write("echo 'MUSIC run is Finished.'\nexit 9\n")
         self.assert_exit(self.submit(), 73)
         self.assertFalse((self.event / "hydro_results_0").exists())
         self.assertFalse(self.archive.exists())
