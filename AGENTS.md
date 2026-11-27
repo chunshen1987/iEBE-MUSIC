@@ -34,3 +34,4 @@ iEBE-MUSIC is a theoretical and computational nuclear physics framework for even
 ## Git commits
 
 - Give each commit a concise subject and a brief summary of the main changes in the message body.
+- For AI-written commits, name the agent on the final line of the message body after the summary, for example `AI agent: OpenAI Codex`.
