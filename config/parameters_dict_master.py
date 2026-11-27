@@ -4,6 +4,7 @@
 """
 
 from os import path, makedirs
+import importlib.util
 import sys
 import shutil
 import argparse
@@ -828,10 +829,23 @@ def dictionary_keys(dictionaries):
 
 def update_parameters_dict(par_dict_path, ran_seed):
     """This function update the parameters dictionaries with user's settings"""
-    par_diretory = path.dirname(par_dict_path)
-    sys.path.insert(0, par_diretory)
-    print(par_diretory)
-    parameters_dict = __import__(par_dict_path.split('.py')[0].split('/')[-1])
+    if not par_dict_path.endswith(".py"):
+        par_dict_path += ".py"
+    module_name = path.splitext(path.basename(par_dict_path))[0]
+    spec = importlib.util.spec_from_file_location(module_name, par_dict_path)
+    parameters_dict = importlib.util.module_from_spec(spec)
+    previous_module = sys.modules.get(module_name)
+    previous_search_path = sys.path.copy()
+    sys.modules[module_name] = parameters_dict
+    sys.path.insert(0, path.dirname(par_dict_path))
+    try:
+        spec.loader.exec_module(parameters_dict)
+    finally:
+        sys.path[:] = previous_search_path
+        if previous_module is None:
+            sys.modules.pop(module_name, None)
+        else:
+            sys.modules[module_name] = previous_module
     unknown_control_keys = sorted(
         set(parameters_dict.control_dict) - set(control_dict))
     if unknown_control_keys:
@@ -840,6 +854,10 @@ def update_parameters_dict(par_dict_path, ran_seed):
                  "config/parameters_dict_master.py).".format(
                      ", ".join(unknown_control_keys), par_dict_path,
                      "is" if len(unknown_control_keys) == 1 else "are"))
+    control_dict.update(parameters_dict.control_dict)
+    for name in module_dict_names:
+        if not hasattr(parameters_dict, name):
+            setattr(parameters_dict, name, {})
     # IP-Glasma rejects its old names, but only when a job runs
     old_names = []
     for key in getattr(parameters_dict, "ipglasma_dict", {}):
@@ -854,7 +872,7 @@ def update_parameters_dict(par_dict_path, ran_seed):
                  "parameters: {}.".format(par_dict_path, "; ".join(old_names)))
     global user_file, initial_state_type
     user_file = par_dict_path
-    initial_state_type = parameters_dict.control_dict['initial_state_type']
+    initial_state_type = control_dict['initial_state_type']
     # before the settings below change them
     user_music = getattr(parameters_dict, "music_dict", {})
     if 'Initial_time_tau_0' in user_music:
@@ -867,7 +885,7 @@ def update_parameters_dict(par_dict_path, ran_seed):
     user_parameter_keys.update(dictionary_keys(
         getattr(parameters_dict, name) for name in module_dict_names
         if isinstance(getattr(parameters_dict, name, None), dict)))
-    initial_condition_type = parameters_dict.control_dict['initial_state_type']
+    initial_condition_type = initial_state_type
     if initial_condition_type in ("IPGlasma", "IPGlasma+KoMPoST"):
         ipglasma_dict.update(parameters_dict.ipglasma_dict)
 
@@ -914,10 +932,6 @@ def update_parameters_dict(par_dict_path, ran_seed):
     else:
         parameters_dict.iss_dict['hydro_mode'] = 2
 
-    if 'calculate_polarization' in parameters_dict.iss_dict.keys():
-        if parameters_dict.iss_dict['calculate_polarization'] == 1:
-            parameters_dict.music_dict['output_vorticity'] = 1
-
     music_dict.update(parameters_dict.music_dict)
     if 'compute_photon_emission' in parameters_dict.control_dict:
         if parameters_dict.control_dict['compute_photon_emission']:
@@ -926,11 +940,6 @@ def update_parameters_dict(par_dict_path, ran_seed):
     if 'photon_dict' in dir(parameters_dict):
         photon_dict.update(parameters_dict.photon_dict)
 
-    try:
-        afterburner_type = parameters_dict.control_dict[
-            'afterburner_type'].lower()
-    except KeyError:
-        afterburner_type = "urqmd"
     iss_dict.update(parameters_dict.iss_dict)
     iss_dict['randomSeed'] = ran_seed
     iss_dict['number_of_particles_needed'] = (int(
@@ -940,11 +949,21 @@ def update_parameters_dict(par_dict_path, ran_seed):
     hadronic_afterburner_toolkit_dict['randomSeed'] = ran_seed
     user_level_settings['ipglasma'] = dict(ipglasma_dict)
     user_level_settings['tOut'] = kompost_dict['KoMPoSTInputs']['tOut']
-    if afterburner_type == "decay":
+    afterburner_type = control_dict["afterburner_type"]
+    if isinstance(afterburner_type, str) and afterburner_type.lower() == "decay":
         iss_dict['use_OSCAR_format'] = 0
         iss_dict['use_binary_format'] = 1
         iss_dict['perform_decays'] = 1
         hadronic_afterburner_toolkit_dict['read_in_mode'] = 9
+
+
+def configure_polarization():
+    """Use the effective sampling configuration after parameter overrides."""
+    if (control_dict['compute_polarization']
+            or iss_dict['calculate_polarization'] == 1):
+        control_dict['compute_polarization'] = True
+        iss_dict['calculate_polarization'] = 1
+        music_dict['output_vorticity'] = 1
 
 
 # IP-Glasma parameters in parameter files may use the names of IP-Glasma
@@ -1238,4 +1257,5 @@ if __name__ == "__main__":
     if args.bayes_file != "":
         update_parameters_bayesian(args.bayes_file)
     set_derived_settings()
+    configure_polarization()
     output_parameters_to_files(args.path)

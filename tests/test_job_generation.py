@@ -1,0 +1,263 @@
+"""Exercise the native and container generators through their command lines."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest import TestCase
+
+import h5py
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class JobGenerationTests(TestCase):
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.package = self.directory / "package with spaces"
+        self.work = self.directory / "job folder"
+        self.parameters = self.directory / "sample.py.config file.py"
+        self.parameters.write_text(
+            "control_dict = {'initial_state_type': '3DMCGlauber_dynamical',"
+            " 'afterburner_type': 'decay', 'walltime': '04:12:00'}\n"
+            "iss_dict = {'calculate_polarization': 0}\n"
+            "hadronic_afterburner_toolkit_dict = {'analyze_HBT': 0}\n")
+        self.image = self.directory / "image file.sif"
+        self.image.touch()
+        self.bin = self.directory / "bin"
+        self.bin.mkdir()
+        self.environment = os.environ.copy()
+        self.environment["PATH"] = f"{self.bin}{os.pathsep}{os.environ['PATH']}"
+        for name in ("generate_jobs.py", "generate_singularity_jobs.py"):
+            self.copy(name)
+        for name in (
+                "config/parameters_dict_master.py",
+                "Cluster_supports/Anvil/job_MPI_wrapper.py",
+                "Cluster_supports/NERSC/job_MPI_wrapper.py",
+                "Cluster_supports/Roihu/collect_results.sh",
+                "Cluster_supports/Roihu/run_apptainer.sh",
+                "Cluster_supports/Stampede2/job_MPI_wrapper.py",
+                "Cluster_supports/WSUgrid/run_singularity.sh",
+                "Cluster_supports/WSUgrid/submit_all_jobs.sh",
+                "utilities/collect_events.sh",
+                "utilities/collect_events_singularity.sh",
+                "utilities/combine_multiple_hdf5.py",
+                "utilities/collect_job_results.py",
+                "utilities/job_generation.py",
+                "utilities/Pick_EOS_From_File.py",
+                "utilities/Pick_QGPviscosity_From_File.py",
+                "utilities/IPGlasma_database/fetch_IPGlasma_event_from_hdf5_database.py",
+                "utilities/3DMCGlauber_database/fetch_3DMCGlauber_event_from_hdf5_database.py"):
+            self.copy(name)
+        for name in (
+                "3dMCGlauber_code/eps09", "3dMCGlauber_code/tables",
+                "MUSIC_code/EOS", "iSS_code/iSS_tables", "MUSIC/initial",
+                "hadronic_afterburner_toolkit_code/EOS",
+                "hadronic_afterburner_toolkit"):
+            (self.package / "codes" / name).mkdir(parents=True, exist_ok=True)
+        for name in (
+                "3dMCGlauber_code/3dMCGlb.e", "MUSIC_code/MUSIChydro",
+                "MUSIC_code/EOS/table.dat", "iSS_code/iSS.e",
+                "hadronic_afterburner_toolkit_code/hadronic_afterburner_tools.e",
+                "hadronic_afterburner_toolkit_code/ebe_scripts/average_event_spvn_h5.py"):
+            self.write(self.package / "codes" / name, "")
+        self.write(
+            self.package / "codes/hydro_plus_UrQMD_driver.py",
+            "import json, sys\n"
+            "with open('invocation.json', 'w') as result:\n"
+            "    json.dump(sys.argv[1:], result)\n")
+        runtime = self.bin / "singularity"
+        self.write(runtime, '#!/bin/bash\ntest "$1" = exec || exit 99\n'
+                   'test -f "$2" || exit 98\nshift 2\nexec "$@"\n')
+        runtime.chmod(0o700)
+
+    def copy(self, name):
+        filename = self.package / name
+        filename.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / name, filename)
+
+    @staticmethod
+    def write(filename, content):
+        filename.parent.mkdir(parents=True, exist_ok=True)
+        filename.write_text(content)
+
+    def run_command(self, argv, input_text=None):
+        return subprocess.run(argv, cwd=self.directory, env=self.environment,
+                              input=input_text, capture_output=True, text=True)
+
+    def generate(self, *args, container=False, input_text=None):
+        script = "generate_singularity_jobs.py" if container else "generate_jobs.py"
+        command = [sys.executable, self.package / script, "-par",
+                   self.parameters, "-w", self.work]
+        if container:
+            command += ["-singularity", self.image]
+        return self.run_command(command + list(args), input_text)
+
+    def assert_exit(self, result, status):
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
+    def test_native_publish_uses_effective_parameters_and_resolving_links(self):
+        bayes = self.directory / "bayes point.txt"
+        bayes.write_text("calculate_polarization 1\nanalyze_HBT 1\n")
+        self.assert_exit(self.generate("-n", "2", "-n_hydro", "2", "-id", "5",
+                                       "-b", bayes), 0)
+        self.assertEqual((self.work / "event_plan.tsv").read_text(),
+                         "0\t5\t2\tself\n1\t7\t2\tself\n")
+        job = self.work / "event_1"
+        self.assertTrue((job / "MUSIC/MUSIChydro").resolve().is_file())
+        self.assertTrue((job / "MUSIC/EOS/table.dat").resolve().is_file())
+        self.assertTrue((job / "UrQMDev_0/hadronic_afterburner_toolkit").is_dir())
+        self.assertTrue((job / "run_spinPol.sh").is_file())
+        ordinary = job / "UrQMDev_0/iSS/iSS_parameters.dat"
+        spin = job / "UrQMDev_1/iSS/iSS_parameters.dat"
+        self.assertIn("calculate_polarization = 0\n", ordinary.read_text())
+        self.assertIn("MC_sampling = 0\n", spin.read_text())
+        self.assert_exit(self.run_command(["bash", job / "submit_job.script"]), 0)
+        argv = json.loads((job / "invocation.json").read_text())
+        self.assertEqual(argv[2:4], ["2", "7"])
+        self.assertEqual(argv[11], "True")
+
+    def test_failed_replacement_keeps_existing_campaign(self):
+        self.work.mkdir()
+        (self.work / "original").write_text("keep")
+        (self.package / "codes/MUSIC_code/MUSIChydro").unlink()
+        result = self.generate(input_text="yes\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing runtime file", result.stderr)
+        self.assertEqual(list(self.work.iterdir()), [self.work / "original"])
+        self.assertEqual(list(self.directory.glob(".job folder-*")), [])
+
+    def test_native_continue_requires_complete_job_layout(self):
+        self.work.mkdir()
+        self.write(self.work / "event_0/submit_job.script", "")
+        result = self.generate("--continueFlag")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Incomplete job directory", result.stderr)
+
+    def test_native_continue_rejects_mismatched_arguments_or_parameters(self):
+        self.assert_exit(self.generate(), 0)
+        self.assert_exit(self.generate("--continueFlag"), 0)
+        result = self.generate("--continueFlag", "-seed", "71")
+        self.assert_exit(result, 2)
+        self.assertIn("Job inputs differ", result.stderr)
+        with self.parameters.open("a") as config:
+            config.write("iss_dict['calculate_polarization'] = 1\n")
+        result = self.generate("--continueFlag")
+        self.assert_exit(result, 2)
+        self.assertIn("Job inputs differ", result.stderr)
+        self.assertFalse((self.work / "event_0/run_spinPol.sh").exists())
+
+    def test_invalid_counts_and_clusters_publish_no_jobs(self):
+        for container in (False, True):
+            for args in (("-n", "0"), ("-c", "unlisted"), ("-id", "-1")):
+                with self.subTest(container=container, args=args):
+                    self.assert_exit(self.generate(*args, container=container), 2)
+                    self.assertFalse(self.work.exists())
+
+    def test_smooth_initial_conditions_validate_requested_range_and_pairs(self):
+        self.parameters.write_text(
+            "control_dict = {'initial_state_type': '3DMCGlauber_consttau'}\n"
+            "mcglauber_dict = {'database_name': 'thickness inputs'}\n")
+        ta = self.directory / "thickness inputs/nuclear_thickness_TA_00.dat"
+        self.write(ta, "1\n")
+        result = self.generate()
+        self.assertIn("Missing thickness input", result.stderr)
+        self.assertFalse(self.work.exists())
+        self.write(ta.with_name("nuclear_thickness_TB_00.dat"), "1\n")
+        result = self.generate("-n_hydro", "2")
+        self.assertIn("but found 1 TA files", result.stderr)
+        self.assertFalse(self.work.exists())
+
+    def test_container_runtime_arguments_and_collection_retry(self):
+        launcher = self.directory / "run fixture.py"
+        launcher.write_text("""#!/usr/bin/env python3
+import json
+from pathlib import Path
+import sys
+import h5py
+work, params, start, count, *rest = sys.argv[1:]
+Path("container-arguments.json").write_text(json.dumps(sys.argv[1:]))
+if Path("fail-launch").exists():
+    sys.exit(19)
+for event in range(int(start), int(start) + int(count)):
+    folder = Path(work, "event_0", f"EVENT_RESULTS_{event}")
+    folder.mkdir(parents=True, exist_ok=True)
+    if event == int(start) + 1 and Path("partial").exists():
+        continue
+    group = f"spvn_results_{event}"
+    with h5py.File(folder / f"{group}.h5", "w") as archive:
+        archive.create_group(group).create_dataset("value", data=event)
+    (folder / f"particle_list_{event}.bin").write_bytes(b"particle list")
+""")
+        bayes = self.directory / "design point.txt"
+        bayes.write_text("analyze_HBT 0\n")
+        self.assert_exit(self.generate("-n_hydro", "2", "-id", "7", "-exe",
+                                       launcher, "-b", bayes, container=True), 0)
+        job = self.work / "event_0"
+        script = job / "submit_job.script"
+        result = job / "RESULTS_0.h5"
+        (job / "unrelated.h5").touch()
+        (job / "fail-launch").touch()
+        self.assert_exit(self.run_command(["bash", script]), 19)
+        self.assertFalse(result.exists())
+        (job / "fail-launch").unlink()
+
+        (job / "partial").touch()
+        self.assert_exit(self.run_command(["bash", script]), 1)
+        self.assertFalse(result.exists())
+        raw = job / "playground_job folder_0/event_0/EVENT_RESULTS_7/spvn_results_7.h5"
+        self.assertTrue(raw.is_file())
+
+        (job / "partial").unlink()
+        self.assert_exit(self.run_command(["bash", script]), 0)
+        argv = json.loads((job / "container-arguments.json").read_text())
+        self.assertEqual(argv[1:4], [self.parameters.name, "7", "2"])
+        self.assertEqual(argv[-1], bayes.name)
+        with h5py.File(result, "r") as archive:
+            self.assertEqual(set(archive), {"spvn_results_7", "spvn_results_8"})
+        diagnostics = job / "temp/playground_job folder_0/URQMD_RESULTS"
+        self.assertTrue((diagnostics / "particle_list_7.bin").is_file())
+        (job / "fail-launch").touch()
+        self.assert_exit(self.run_command(["bash", script]), 0)
+
+    def test_container_validates_parameters_and_required_inputs(self):
+        self.image.unlink()
+        self.assertIn("Container image not found",
+                      self.generate(container=True).stderr)
+        self.image.touch()
+        self.parameters.write_text("control_dict = {'unknown': 42}\n")
+        self.assertIn("unknown", self.generate(container=True).stderr)
+        self.assertFalse(self.work.exists())
+
+    def test_array_scripts_use_the_published_directory(self):
+        for cluster in ("csd3", "roihu"):
+            with self.subTest(cluster=cluster):
+                self.work = self.directory / f"{cluster} campaign"
+                self.assert_exit(self.generate("-c", cluster, "-n", "2",
+                                               container=True), 0)
+                submit = self.work / "submit_jobArr.script"
+                self.assertIn("#SBATCH --array=0-1", submit.read_text())
+                self.assertIn("cd -- '" + str(self.work) + "'/", submit.read_text())
+                self.assert_exit(self.run_command(["bash", "-n", submit]), 0)
+
+    def test_native_and_container_mpi_scripts_request_exact_job_count(self):
+        for container in (False, True):
+            for cluster in ("anvil", "nersc", "stampede2"):
+                with self.subTest(container=container, cluster=cluster):
+                    self.work = self.directory / f"{cluster} {container}"
+                    self.assert_exit(
+                        self.generate("-c", cluster, "-n", "3", "-n_th", "48",
+                                      container=container), 0)
+                    script = self.work / "submit_MPI_jobs.script"
+                    text = script.read_text()
+                    self.assertIn("cd -- '" + str(self.work) + "'", text)
+                    self.assertRegex(text, r"(?m)^#SBATCH (--ntasks=|-n )3$")
+                    self.assertNotIn("rm -fr", text)
+                    self.assert_exit(self.run_command(["bash", "-n", script]), 0)

@@ -2,18 +2,19 @@
 """This script generate all the running jobs."""
 
 import sys
-import re
-import importlib.util
-from os import path, mkdir, remove, listdir, makedirs, symlink
+from os import path, mkdir, listdir, makedirs, symlink
 import shutil
 import subprocess
 import argparse
 from shlex import quote
-import pickle
+from hashlib import sha256
+import json
+from pathlib import Path
 import random
-import time
-from math import ceil
 from glob import glob
+from utilities.job_generation import (load_parameter_master, mpi_layout,
+                                      staged_job_directory,
+                                      validate_run_parameters)
 from utilities.Pick_EOS_From_File import fetch_an_EOS
 from utilities.Pick_QGPviscosity_From_File import fetchShearViscosity1D, fetchBulkViscosity1D
 
@@ -23,16 +24,6 @@ centrality_list = [(0.00, 0.15, '0-5', 0.05), (0.15, 0.30, '5-10', 0.05),
                    (0.75, 0.80, '50-60', 0.10), (0.80, 0.85, '60-70', 0.10),
                    (0.85, 0.90, '70-80', 0.10), (0.90, 0.95, '80-90', 0.10),
                    (0.95, 1.00, '90-100', 0.10)]
-
-known_initial_types = [
-    "IPGlasma", "IPGlasma+KoMPoST", "3DMCGlauber_dynamical",
-    "3DMCGlauber_participants", "3DMCGlauber_consttau"
-]
-
-known_afterburner_types = [
-    "urqmd",
-    "decay",
-]
 
 support_cluster_list = [
     'nersc', 'wsugrid', "osg", "local", "guillimin", "mcgill", 'stampede2',
@@ -85,8 +76,8 @@ def write_script_header(cluster, script, n_threads, event_id, walltime,
 #SBATCH -e job.err
 #SBATCH -o job.log
 
-cd {4:s}
-""".format(event_id, n_threads, mem, walltime, working_folder))
+cd -- {4:s} || exit $?
+""".format(event_id, n_threads, mem, walltime, quote(working_folder)))
     elif cluster == "stampede2":
         script.write("""#!/usr/bin/env bash
 
@@ -106,7 +97,7 @@ source $PROJECT/iEBE-MUSIC/Cluster_supports/Anvil/bashrc
 
 
 def generate_Stampede2_mpi_job_script(folder_name, nodeType, n_nodes, n_jobs,
-                                      n_threads, walltime):
+                                      n_threads, walltime, launch_folder):
     """This function generates job script for Stampede2"""
     working_folder = folder_name
 
@@ -125,10 +116,13 @@ def generate_Stampede2_mpi_job_script(folder_name, nodeType, n_nodes, n_jobs,
 #SBATCH -p {0:s}
 #SBATCH -N {1:d}
 #SBATCH -n {2:d}
+#SBATCH --cpus-per-task={4:d}
 #SBATCH -t {3:s}
 #SBATCH -A TG-PHY210068
 ##SBATCH -A TG-PHY200093
 
+set -e
+cd -- {5:s}
 source $WORK/iEBE-MUSIC/Cluster_supports/Stampede2/bashrc
 
 export OMP_PROC_BIND=true
@@ -142,19 +136,18 @@ ibrun python3 job_MPI_wrapper.py
 
 # after all runs finish, collect results into one hdf5 file
 # and transfer it to $WORK
-rm -fr temp
-mkdir temp
-./collect_events_singularity.sh `pwd` temp
-mkdir -p $WORK/RESULTS
-cp -r temp/* $WORK/RESULTS/
-rm -fr `pwd`
+mkdir -p temp
+./collect_events.sh "$PWD" temp
+mkdir -p "$WORK/RESULTS"
+cp -r temp/* "$WORK/RESULTS/"
 
-""".format(queueName, n_nodes, n_jobs, walltime, n_threads))
+""".format(queueName, n_nodes, n_jobs, walltime, n_threads,
+           quote(launch_folder)))
     script.close()
 
 
-def generate_Anvil_mpi_job_script(folder_name, queueName, n_nodes, nTaskPerNode,
-                                  n_threads, walltime):
+def generate_Anvil_mpi_job_script(folder_name, queueName, n_nodes, n_jobs, nTaskPerNode,
+                                  n_threads, walltime, launch_folder):
     """This function generates job script for Anvil"""
     working_folder = folder_name
 
@@ -168,12 +161,15 @@ def generate_Anvil_mpi_job_script(folder_name, queueName, n_nodes, nTaskPerNode,
 #SBATCH -e job.e%j
 #SBATCH -p {0:s}
 #SBATCH --nodes={1:d}
+#SBATCH --ntasks={5:d}
 #SBATCH --ntasks-per-node={2:d}
 #SBATCH --cpus-per-task={4:d}
 #SBATCH --time={3:s}
 #SBATCH -A phy210068
 
-source $PROJECT/iEBE-MUSIC/Cluster_supports/Anvil/bashrc
+set -e
+cd -- {6:s}
+source "$PROJECT/iEBE-MUSIC/Cluster_supports/Anvil/bashrc"
 
 export OMP_PROC_BIND=true
 export OMP_PLACES=threads
@@ -183,95 +179,71 @@ mpirun -np $SLURM_NTASKS python3 job_MPI_wrapper.py
 
 # after all runs finish, collect results into one hdf5 file
 # and transfer it to $PROJECT
-rm -fr temp
-mkdir temp
-./collect_events.sh `pwd` temp
-mkdir -p $PROJECT/RESULTS
-cp -r temp/* $PROJECT/RESULTS/
-rm -fr `pwd`
+mkdir -p temp
+./collect_events.sh "$PWD" temp
+mkdir -p "$PROJECT/RESULTS"
+cp -r temp/* "$PROJECT/RESULTS/"
 
-""".format(queueName, n_nodes, nTaskPerNode, walltime, n_threads))
+""".format(queueName, n_nodes, nTaskPerNode, walltime, n_threads,
+           n_jobs, quote(launch_folder)))
     script.close()
 
 
-def generate_nersc_mpi_job_script(folder_name, nodeType, n_nodes, n_threads,
-                                  n_jobs_per_node, walltime):
-    """This function generates job script for NERSC"""
-    working_folder = folder_name
-
-    nodeOption = "haswell"
-    if nodeType == "knl":
-        nodeOption = "knl,quad,cache"
-
-    script = open(path.join(working_folder, "submit_MPI_jobs.script"), "w")
-    script.write("""#!/bin/bash -l
+def generate_nersc_mpi_job_script(folder_name, node_type, n_nodes, n_jobs,
+                                  n_threads, tasks_per_node, walltime,
+                                  launch_folder):
+    """Generate a single Slurm step so MPI ranks index distinct jobs."""
+    node_option = "knl,quad,cache" if node_type == "knl" else "haswell"
+    with open(path.join(folder_name, "submit_MPI_jobs.script"), "w") as script:
+        script.write(f"""#!/bin/bash -l
 #SBATCH --qos=regular
-#SBATCH -N {0:d}
+#SBATCH -N {n_nodes}
+#SBATCH --ntasks={n_jobs}
+#SBATCH --ntasks-per-node={tasks_per_node}
+#SBATCH --cpus-per-task={n_threads}
 #SBATCH -A m1820
 #SBATCH -J music
-#SBATCH -t {1:s}
+#SBATCH -t {walltime}
 #SBATCH -L SCRATCH
-#SBATCH -C {2:s}
+#SBATCH -C {node_option}
 #SBATCH --mail-type=ALL
 #SBATCH --mail-user=chunshen1987@gmail.com
 
+set -e
+cd -- {quote(launch_folder)}
 export OMP_PROC_BIND=true
 export OMP_PLACES=threads
-
-num_of_nodes={0:d}
-# run all the job
-for (( nodeid=1; nodeid <= $num_of_nodes; nodeid++ ))
-do
-    export OMP_NUM_THREADS={3:d}
-    srun -N 1 -n {4:d} -c {3:d} python job_MPI_wrapper.py {4:d} $nodeid &
-done
-wait
-""".format(n_nodes, walltime, nodeOption, n_threads, n_jobs_per_node))
-    script.close()
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+exec srun python3 job_MPI_wrapper.py
+""")
 
 
 def generate_full_job_script(cluster_name, folder_name, database, initial_type,
                              n_hydro, ev0_id, n_urqmd, n_threads, para_dict,
-                             afterburner_type):
-    """This function generates full job script"""
-    working_folder = folder_name
-    event_id = working_folder.split('/')[-1]
-    walltime = '100:00:00'
-
-    if cluster_name == "osg":
-        enableCheckPoint = True
-    else:
-        enableCheckPoint = False
-
-    script = open(path.join(working_folder, "submit_job.script"), "w")
-    write_script_header(cluster_name, script, n_threads, event_id, walltime,
-                        working_folder)
-    script.write("\nseed_add=${1:-0}\n")
-
-    try:
-        kompostFileName = para_dict.kompost_dict["KoMPoSTInputs"][
-            "OutputFileTag"]
-    except:
-        kompostFileName = "ekt"
-
-    script.write("""
-python3 hydro_plus_UrQMD_driver.py {0:s} {1:s} {2:d} {3:d} {4:d} {5:d} {6} {7} {8} {9} $seed_add {10} {11} {12} {13:s} {14:s}
-""".format(quote(initial_type), quote(database), n_hydro, ev0_id, n_urqmd,
-           n_threads,
-           para_dict.control_dict["save_ipglasma_results"],
-           para_dict.control_dict["save_kompost_results"],
-           para_dict.control_dict["save_hydro_surfaces"],
-           para_dict.control_dict["save_UrQMD_files"],
-           para_dict.control_dict["compute_polarization"],
-           para_dict.control_dict["compute_photon_emission"], enableCheckPoint,
-           quote(afterburner_type), quote(kompostFileName)))
-    script.write("""
-
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi""")
-    script.close()
+                             afterburner_type, launch_folder=None):
+    """Generate the driver invocation for a job."""
+    launch_folder = launch_folder or folder_name
+    control = para_dict.control_dict
+    walltime = control.get("walltime", "100:00:00")
+    kompost_tag = getattr(para_dict, "kompost_dict", {}).get(
+        "KoMPoSTInputs", {}).get("OutputFileTag", "ekt")
+    arguments = (
+        quote(initial_type), quote(database), str(n_hydro), str(ev0_id),
+        str(n_urqmd), str(n_threads), str(control["save_ipglasma_results"]),
+        str(control["save_kompost_results"]), str(control["save_hydro_surfaces"]),
+        str(control["save_UrQMD_files"]), '"$seed_add"',
+        str(control["compute_polarization"]),
+        str(control["compute_photon_emission"]), str(cluster_name == "osg"),
+        quote(afterburner_type), quote(kompost_tag),
+    )
+    with open(path.join(folder_name, "submit_job.script"), "w") as script:
+        write_script_header(cluster_name, script, n_threads,
+                            path.basename(folder_name), walltime, launch_folder)
+        if cluster_name in ("local", "osg"):
+            script.write('\ncd -- "$(dirname -- "$0")" || exit $?\n')
+        script.write('\nseed_add=${1:-0}\n')
+        script.write("exec python3 hydro_plus_UrQMD_driver.py "
+                     + " ".join(arguments) + "\n")
 
 
 def generate_script_ipglasma(folder_name, nthreads, event_id, logfile):
@@ -615,14 +587,26 @@ set -e -o pipefail
     script.close()
 
 
+def link_package_files(source, destination, filenames, relative):
+    """Link installed runtime files and fail during generation if they are missing."""
+    for filename in filenames:
+        target = path.join(source, filename)
+        if not path.exists(target):
+            raise FileNotFoundError(f"Missing runtime file {target}. "
+                                    "Build the code packages in codes/ first.")
+        symlink(path.relpath(target, destination) if relative else target,
+                path.join(destination, filename))
+
+
 def generate_event_folders(initial_condition_database, initial_condition_type,
                            package_root_path, code_path, working_folder,
                            cluster_name, event_id, event_id_offset,
                            n_hydro_per_job, n_urqmd_per_hydro, n_threads,
                            para_dict, afterburner_type: str,
                            EOSType: int, EOSId: int, EOSFileName: str,
-                           debugFlag: bool):
-    """This function creates the event folder structure"""
+                           debugFlag: bool, launch_folder):
+    """Create an event folder in the staging tree."""
+    relative_links = code_path == path.join(working_folder, "codes")
     event_folder = path.join(working_folder, 'event_%d' % event_id)
     param_folder = path.join(working_folder, 'model_parameters')
     mkdir(event_folder)
@@ -646,13 +630,9 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
             mkdir(path.join(event_folder, '3dMCGlauber'))
             shutil.copyfile(path.join(param_folder, '3dMCGlauber/input'),
                             path.join(event_folder, '3dMCGlauber/input'))
-            for link_i in ['3dMCGlb.e', 'eps09', 'tables']:
-                subprocess.call("ln -s {0:s} {1:s}".format(
-                    path.abspath(
-                        path.join(code_path,
-                                  '3dMCGlauber_code/{}'.format(link_i))),
-                    path.join(event_folder, "3dMCGlauber/{}".format(link_i))),
-                                shell=True)
+            link_package_files(path.join(code_path, "3dMCGlauber_code"),
+                               path.join(event_folder, "3dMCGlauber"),
+                               ("3dMCGlb.e", "eps09", "tables"), relative_links)
         elif initial_condition_type in ("IPGlasma", "IPGlasma+KoMPoST"):
             generate_script_ipglasma(event_folder, n_threads, event_id, logfile)
             mkdir(path.join(event_folder, 'ipglasma'))
@@ -665,31 +645,25 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                 'nucleusConfigurations',
                 'tables',
             ]
-            for link_i in link_list:
-                subprocess.call("ln -s {0:s} {1:s}".format(
-                    path.abspath(
-                        path.join(code_path,
-                                  'ipglasma_code/{}'.format(link_i))),
-                    path.join(event_folder, "ipglasma/{}".format(link_i))),
-                                shell=True)
+            link_package_files(path.join(code_path, "ipglasma_code"),
+                               path.join(event_folder, "ipglasma"),
+                               link_list, relative_links)
 
     generate_full_job_script(cluster_name, event_folder,
                              initial_condition_database, initial_condition_type,
                              n_hydro_per_job, event_id_offset,
                              n_urqmd_per_hydro, n_threads, para_dict,
-                             afterburner_type)
+                             afterburner_type,
+                             path.join(launch_folder, path.basename(event_folder)))
 
     if initial_condition_type == "IPGlasma+KoMPoST":
         generate_script_kompost(event_folder, n_threads, logfile)
         mkdir(path.join(event_folder, 'kompost'))
         shutil.copyfile(path.join(param_folder, 'KoMPoST/setup.ini'),
                         path.join(event_folder, 'kompost/setup.ini'))
-        for link_i in ['EKT', 'KoMPoST.exe']:
-            subprocess.call("ln -s {0:s} {1:s}".format(
-                path.abspath(
-                    path.join(code_path, 'kompost_code/{}'.format(link_i))),
-                path.join(event_folder, "kompost/{}".format(link_i))),
-                            shell=True)
+        link_package_files(path.join(code_path, "kompost_code"),
+                           path.join(event_folder, "kompost"),
+                           ("EKT", "KoMPoST.exe"), relative_links)
 
     # MUSIC
     generate_script_hydro(event_folder, n_threads, debugFlag)
@@ -698,19 +672,19 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                     path.join(event_folder, 'MUSIC'))
     shutil.copyfile(path.join(param_folder, 'MUSIC/music_input_mode_2'),
                     path.join(event_folder, 'MUSIC/music_input_mode_2'))
-    targetFile = path.join(code_path, 'MUSIC_code/MUSIChydro')
-    desLoc = path.join(event_folder, "MUSIC/MUSIChydro")
-    subprocess.call(f"ln -s {targetFile} {desLoc}", shell=True)
+    link_package_files(path.join(code_path, "MUSIC_code"),
+                       path.join(event_folder, "MUSIC"), ("MUSIChydro",),
+                       relative_links)
     targetFile = path.join(code_path, 'MUSIC_code/EOS')
     desLoc = path.join(event_folder, "MUSIC/EOS")
     makedirs(desLoc, exist_ok=True)
     for item in listdir(targetFile):
         src = path.join(targetFile, item)
         dst = path.join(desLoc, item)
-        if path.exists(dst):
+        if path.lexists(dst):
             continue
         try:
-            symlink(src, dst)
+            link_package_files(targetFile, desLoc, (item,), relative_links)
         except OSError:
             if path.isdir(src):
                 shutil.copytree(src, dst, dirs_exist_ok=True)
@@ -739,26 +713,13 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                       'parameters.dat'),
             path.join(event_folder, 'photonEmission_hydroInterface',
                       'parameters.dat'))
-        for link_i in ['ph_rates', 'hydro_photonEmission.e']:
-            orgFilePath = path.abspath(
-                path.join(code_path, 'photonEmission_hydroInterface_code',
-                          '{}'.format(link_i)))
-            trgFilePath = path.join(event_folder,
-                                    "photonEmission_hydroInterface",
-                                    "{}".format(link_i))
-            subprocess.call("ln -s {0:s} {1:s}".format(orgFilePath,
-                                                       trgFilePath),
-                            shell=True)
+        link_package_files(
+            path.join(code_path, "photonEmission_hydroInterface_code"),
+            path.join(event_folder, "photonEmission_hydroInterface"),
+            ("ph_rates", "hydro_photonEmission.e"), relative_links)
 
-    # particlization + hadronic afterburner
-    HBT_flag = False
-    if "analyze_HBT" in para_dict.hadronic_afterburner_toolkit_dict:
-        if para_dict.hadronic_afterburner_toolkit_dict['analyze_HBT'] == 1:
-            HBT_flag = True
-
-    afterburner_nIter = 10
-    if 'afterburner_nIter' in para_dict.control_dict:
-        afterburner_nIter = para_dict.control_dict['afterburner_nIter']
+    HBT_flag = para_dict.hadronic_afterburner_toolkit_dict["analyze_HBT"] == 1
+    afterburner_nIter = para_dict.control_dict["afterburner_nIter"]
 
     if para_dict.control_dict['compute_polarization']:
         generate_script_spinPol(event_folder, n_threads, logfile)
@@ -781,43 +742,25 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
         shutil.copyfile(path.join(param_folder, iSSParamFile),
                         path.join(sub_event_folder, iSSParamFile))
         if para_dict.control_dict['compute_polarization']:
-            if iev < n_urqmd_per_hydro:
-                f1 = open("temp.dat", "w")
-                with open(path.join(sub_event_folder, iSSParamFile)) as f:
-                    for line in f:
-                        line2 = re.sub("calculate_polarization = 1",
-                                       "calculate_polarization = 0", line)
-                        f1.write(line2)
-                f1.close()
-                shutil.copyfile("temp.dat",
-                                path.join(sub_event_folder, iSSParamFile))
-            if iev == n_urqmd_per_hydro:
-                f1 = open("temp.dat", "w")
-                with open(path.join(sub_event_folder, iSSParamFile)) as f:
-                    for line in f:
-                        line2 = re.sub("MC_sampling = 4", "MC_sampling = 0",
-                                       line)
-                        f1.write(line2)
-                f1.close()
-                shutil.copyfile("temp.dat",
-                                path.join(sub_event_folder, iSSParamFile))
-            remove("temp.dat")
+            sampler = Path(sub_event_folder, iSSParamFile)
+            setting = ("MC_sampling" if iev == n_urqmd_per_hydro
+                       else "calculate_polarization")
+            lines = sampler.read_text().splitlines(keepends=True)
+            sampler.write_text("".join(
+                f"{setting} = 0\n" if line.partition("=")[0].strip() == setting
+                else line for line in lines))
 
-        for link_i in ['iSS_tables', 'iSS.e']:
-            subprocess.call("ln -s {0:s} {1:s}".format(
-                path.abspath(path.join(code_path,
-                                       'iSS_code/{}'.format(link_i))),
-                path.join(sub_event_folder, "iSS/{}".format(link_i))),
-                            shell=True)
+        link_package_files(path.join(code_path, "iSS_code"),
+                           path.join(sub_event_folder, "iSS"),
+                           ("iSS_tables", "iSS.e"), relative_links)
         if afterburner_type == "urqmd":
             shutil.copytree(path.join(code_path, 'osc2u'),
                             path.join(sub_event_folder, 'osc2u'))
             shutil.copytree(path.join(code_path, 'urqmd'),
                             path.join(sub_event_folder, 'urqmd'))
-            subprocess.call("ln -s {0:s} {1:s}".format(
-                path.abspath(path.join(code_path, 'urqmd_code/urqmd/urqmd.e')),
-                path.join(sub_event_folder, "urqmd/urqmd.e")),
-                            shell=True)
+            link_package_files(path.join(code_path, "urqmd_code", "urqmd"),
+                               path.join(sub_event_folder, "urqmd"),
+                               ("urqmd.e",), relative_links)
         if HBT_flag:
             shutil.copytree(
                 path.join(code_path, 'hadronic_afterburner_toolkit'),
@@ -827,66 +770,108 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                           'hadronic_afterburner_toolkit/parameters.dat'),
                 path.join(sub_event_folder,
                           'hadronic_afterburner_toolkit/parameters.dat'))
-            for link_i in ['hadronic_afterburner_tools.e', 'EOS']:
-                subprocess.call("ln -s {0:s} {1:s}".format(
-                    path.abspath(
-                        path.join(
-                            code_path,
-                            'hadronic_afterburner_toolkit_code/{}'.format(
-                                link_i))),
-                    path.join(
-                        sub_event_folder,
-                        "hadronic_afterburner_toolkit/{}".format(link_i))),
-                                shell=True)
+            link_package_files(
+                path.join(code_path, "hadronic_afterburner_toolkit_code"),
+                path.join(sub_event_folder, "hadronic_afterburner_toolkit"),
+                ("hadronic_afterburner_tools.e", "EOS"), relative_links)
     shutil.copytree(path.join(code_path, 'hadronic_afterburner_toolkit'),
                     path.join(event_folder, 'hadronic_afterburner_toolkit'))
     shutil.copyfile(
         path.join(param_folder, 'hadronic_afterburner_toolkit/parameters.dat'),
         path.join(event_folder, 'hadronic_afterburner_toolkit/parameters.dat'))
-    for link_i in ['hadronic_afterburner_tools.e', 'EOS']:
-        subprocess.call("ln -s {0:s} {1:s}".format(
-            path.abspath(
-                path.join(
-                    code_path,
-                    'hadronic_afterburner_toolkit_code/{}'.format(link_i))),
-            path.join(event_folder,
-                      "hadronic_afterburner_toolkit/{}".format(link_i))),
-                        shell=True)
+    link_package_files(
+        path.join(code_path, "hadronic_afterburner_toolkit_code"),
+        path.join(event_folder, "hadronic_afterburner_toolkit"),
+        ("hadronic_afterburner_tools.e", "EOS"), relative_links)
 
 
-def create_a_working_folder(workfolder_path):
-    try:
-        mkdir(workfolder_path)
-    except FileExistsError:
-        print("The folder {} exists, do you want to delete it?".format(
-            workfolder_path))
-        user_answer = input()
-        if 'y' in user_answer:
-            shutil.rmtree(workfolder_path)
-            mkdir(workfolder_path)
-        else:
-            print("bye~\n")
-            exit(0)
+def initial_condition_jobs(parameters, first_event, n_jobs, n_hydro):
+    """Resolve database paths and event ranges before generating a job tree."""
+    initial_type = parameters.control_dict["initial_state_type"]
+    ipglasma = initial_type in ("IPGlasma", "IPGlasma+KoMPoST")
+    if ipglasma:
+        mode = parameters.ipglasma_dict["type"]
+        database = ("self" if mode == "self"
+                    else parameters.ipglasma_dict["database_name_pattern"])
+    else:
+        mode = ""
+        database = parameters.mcglauber_dict["database_name"]
+    if database in ("self", "fixCentrality"):
+        if initial_type == "3DMCGlauber_consttau":
+            raise ValueError("3DMCGlauber_consttau requires a thickness directory")
+        return [(database, first_event + job*n_hydro, n_hydro)
+                for job in range(n_jobs)]
+
+    database = path.abspath(database)
+    if initial_type == "3DMCGlauber_consttau":
+        thickness = sorted(glob(path.join(database, "nuclear_thickness_TA_*.dat")))
+        stop = first_event + n_jobs*n_hydro
+        if stop > len(thickness):
+            raise ValueError(f"Requested thickness events through {stop - 1}, "
+                             f"but found {len(thickness)} TA files in {database}")
+        for filename in thickness[first_event:stop]:
+            counterpart = path.join(database, path.basename(filename).replace(
+                "nuclear_thickness_TA_", "nuclear_thickness_TB_", 1))
+            if not path.isfile(counterpart):
+                raise FileNotFoundError(f"Missing thickness input {counterpart}")
+        return [(database, first_event + job*n_hydro, n_hydro)
+                for job in range(n_jobs)]
+    if initial_type == "3DMCGlauber_participants":
+        raise ValueError("3DMCGlauber_participants requires self or fixCentrality")
+
+    jobs = []
+    previous_bin = None
+    for job in range(n_jobs):
+        label, count = "XXX", n_hydro
+        if mode == "minimumbias":
+            fraction = job/n_jobs
+            for low, high, centrality, weight in centrality_list:
+                if low <= fraction < high:
+                    label = centrality
+                    count = max(1, int(n_hydro*weight/(high - low) + 0.1))
+                    break
+            if label != previous_bin:
+                first_event = 0
+                previous_bin = label
+        job_database = database.format(label) if ipglasma else database
+        if not path.isfile(job_database):
+            raise FileNotFoundError(f"Initial condition database not found: {job_database}")
+        jobs.append((job_database, first_event, count))
+        first_event += count
+    return jobs
 
 
-# output flags of control_dict that the job scripts read from the user
-# dictionary itself, not from the master merged with it
-output_flags = ("save_ipglasma_results", "save_kompost_results",
-                "save_hydro_surfaces", "save_UrQMD_files")
+def campaign_inputs(args, parameter_file, bayes_file):
+    """Record the inputs that must agree when reusing a generated campaign."""
+    options = ("cluster_name", "node_type", "n_jobs", "n_hydro_per_job",
+               "n_urqmd_per_hydro", "n_threads", "job_process_id",
+               "random_seed", "nocopy")
+    return {
+        "options": {name: getattr(args, name) for name in options},
+        "parameters": sha256(parameter_file.read_bytes()).hexdigest(),
+        "bayesian_parameters": (sha256(bayes_file.read_bytes()).hexdigest()
+                                if bayes_file is not None else None),
+    }
 
 
-def set_default_output_flags(parameter_dict, code_package_path):
-    """Sets the output flags the user dictionary does not set to the
-    defaults of the master, since a user dictionary only needs the
-    parameters it changes"""
-    spec = importlib.util.spec_from_file_location(
-        "parameters_dict_master",
-        path.join(code_package_path, "config", "parameters_dict_master.py"))
-    master = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(master)
-    for flag in output_flags:
-        parameter_dict.control_dict.setdefault(flag,
-                                               master.control_dict[flag])
+def campaign_is_complete(destination, n_jobs, n_urqmd):
+    required = ("submit_job.script", "run_hydro.sh", "run_afterburner.sh",
+                "run_analysis_spvn.sh", "hydro_plus_UrQMD_driver.py",
+                "MUSIC/MUSIChydro", "MUSIC/music_input_mode_2",
+                "hadronic_afterburner_toolkit/hadronic_afterburner_tools.e")
+    if not (destination / "model_parameters").is_dir():
+        return False
+    for job in range(n_jobs):
+        folder = destination / f"event_{job}"
+        if not all((folder / filename).is_file() for filename in required):
+            return False
+        for worker in range(n_urqmd):
+            sampler = folder / f"UrQMDev_{worker}" / "iSS"
+            if not (sampler / "iSS.e").is_file():
+                return False
+            if not (sampler / "iSS_parameters.dat").is_file():
+                return False
+    return True
 
 
 def main():
@@ -961,312 +946,171 @@ def main():
                         default='-1',
                         help='Random Seed (-1: according to system time)')
     parser.add_argument('--nocopy', action='store_true')
-    parser.add_argument("--continueFlag", action="store_true")
+    parser.add_argument("--continueFlag", action="store_true",
+                        help="reuse a complete existing job directory")
     args = parser.parse_args()
 
     if len(sys.argv) < 2:
         parser.print_help()
         exit(0)
 
-    # print out all the arguments
-    print("="*40)
-    print("\U0000269B   Input parameters")
-    print("="*40)
-    for iarg in vars(args):
-        print("\U0000269B   {}: {}".format(iarg, getattr(args, iarg)))
-    print("="*40)
+    cluster_name = args.cluster_name.lower()
+    if cluster_name not in support_cluster_list:
+        parser.error(f"Unknown cluster {args.cluster_name}; choose from "
+                     + ", ".join(support_cluster_list))
+    for option in ("n_jobs", "n_hydro_per_job", "n_urqmd_per_hydro", "n_threads"):
+        if getattr(args, option) < 1:
+            parser.error(f"--{option} must be positive")
+    if args.job_process_id < 0:
+        parser.error("--job_process_id must be nonnegative")
+    if args.random_seed < -1:
+        parser.error("--random_seed must be -1 or nonnegative")
 
-    try:
-        working_folder_name = args.working_folder_name
-        cluster_name = args.cluster_name.lower()
-        n_jobs = args.n_jobs
-        n_hydro_per_job = args.n_hydro_per_job
-        n_urqmd_per_hydro = args.n_urqmd_per_hydro
-        n_threads = args.n_threads
-        job_id = args.job_process_id
-        seed = args.random_seed
-    except:
-        parser.print_help()
-        exit(0)
-
-    code_package_path = path.abspath(path.dirname(__file__))
-
-    if n_threads < n_urqmd_per_hydro:
-        print("\U000026A0  "
-              + "Warning: n_threads = {} < n_urqmd_per_hydro = {}!".format(
-                  n_threads, n_urqmd_per_hydro))
-        print("reset n_threads to {}".format(n_urqmd_per_hydro))
-        n_threads = n_urqmd_per_hydro
-
-    par_diretory = path.dirname(path.abspath(args.par_dict))
-    sys.path.insert(0, par_diretory)
-    parameter_dict = __import__(args.par_dict.split('.py')[0].split("/")[-1])
-    set_default_output_flags(parameter_dict, code_package_path)
-
+    destination = Path(path.abspath(args.working_folder_name))
+    n_threads = max(args.n_threads, args.n_urqmd_per_hydro)
+    if n_threads != args.n_threads:
+        print(f"Increasing thread count to {n_threads} to match UrQMD workers")
+    args.cluster_name = cluster_name
+    code_package_path = path.dirname(path.abspath(__file__))
+    seed = args.random_seed
     if cluster_name == "osg":
-        if seed == -1:
-            seed = 0
-        seed += job_id
-        print("seed = ", seed)
+        seed = max(seed, 0) + args.job_process_id
         args.nocopy = True
 
-    initial_condition_type = parameter_dict.control_dict['initial_state_type']
-    if initial_condition_type not in known_initial_types:
-        print("\U0001F6AB  "
-              + "Do not recognize the initial condition type: {}".format(
-                  initial_condition_type))
-        exit(1)
-
     try:
-        afterburner_type = parameter_dict.control_dict[
-            'afterburner_type'].lower()
-    except KeyError:
-        afterburner_type = "urqmd"
-    if afterburner_type not in known_afterburner_types:
-        print("\U0001F6AB  "
-              + f"Do not recognize the afterburner type: {afterburner_type}")
-        exit(1)
+        parameter_file = Path(path.abspath(args.par_dict))
+        if not parameter_file.is_file():
+            raise FileNotFoundError(f"Parameter file not found: {parameter_file}")
+        bayes_file = Path(path.abspath(args.bayes_file)) if args.bayes_file else None
+        if bayes_file is not None and not bayes_file.is_file():
+            raise FileNotFoundError(f"Bayesian parameter file not found: {bayes_file}")
+        requested = campaign_inputs(args, parameter_file, bayes_file)
+        metadata_name = ".job_inputs.json"
+        if args.continueFlag and (destination.exists() or destination.is_symlink()):
+            if not campaign_is_complete(
+                    destination, args.n_jobs, args.n_urqmd_per_hydro):
+                parser.error(f"Incomplete job directory {destination}; "
+                             "move it aside before regenerating")
+            recorded = destination / metadata_name
+            if recorded.is_file() and json.loads(recorded.read_text()) != requested:
+                parser.error(f"Job inputs differ from {destination}; "
+                             "choose a new working folder")
+            print(f"Reusing generated jobs in {destination}")
+            return
+        code_directory = Path(code_package_path, "codes")
+        if (not args.nocopy
+                and path.commonpath((code_directory, destination)) == str(code_directory)):
+            parser.error("Use --nocopy for a working folder under codes/")
+        parameter_dict = load_parameter_master(code_package_path)
+        parameter_dict.update_parameters_dict(str(parameter_file), seed)
+        validate_run_parameters(parameter_dict)
+        with staged_job_directory(destination) as staging:
+            generate_campaign(args, code_package_path, parameter_dict, seed,
+                              n_threads, parameter_file, bayes_file, staging,
+                              destination)
+            (staging / metadata_name).write_text(
+                json.dumps(requested, indent=2) + "\n")
+        for name in ("collect_events.sh", "combine_multiple_hdf5.py"):
+            shutil.copy2(path.join(code_package_path, "utilities", name), ".")
+        averaging_script = code_directory / "hadronic_afterburner_toolkit_code" / (
+            "ebe_scripts/average_event_spvn_h5.py")
+        if averaging_script.is_file():
+            shutil.copy2(averaging_script, ".")
+        if cluster_name == "wsugrid":
+            shutil.copy2(path.join(code_package_path, "Cluster_supports",
+                                   "WSUgrid", "submit_all_jobs.sh"), ".")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
+    print(f"Generated {args.n_jobs} jobs in {destination}")
 
-    initial_condition_database = ""
-    if initial_condition_type == "IPGlasma":
-        if parameter_dict.ipglasma_dict['type'] == "self":
-            initial_condition_database = "self"
-        else:
-            initial_condition_database = (
-                parameter_dict.ipglasma_dict['database_name_pattern'])
-    elif initial_condition_type == "IPGlasma+KoMPoST":
-        if parameter_dict.ipglasma_dict['type'] == "self":
-            initial_condition_database = "self"
-        else:
-            initial_condition_database = (
-                parameter_dict.ipglasma_dict['database_name_pattern'])
-    elif initial_condition_type == "3DMCGlauber_consttau":
-        initial_condition_database = (
-            parameter_dict.mcglauber_dict['database_name'])
-        filelist = glob(
-            path.join(initial_condition_database, 'nuclear_thickness_TA_*.dat'))
-        nev = max(1, len(filelist))
-        print("there are {} events found under the folder {}".format(
-            nev, initial_condition_database))
-    else:
-        initial_condition_database = (
-            parameter_dict.mcglauber_dict['database_name'])
 
-    working_folder_name = path.abspath(working_folder_name)
+def generate_campaign(args, code_package_path, parameter_dict, seed, n_threads,
+                      parameter_file, bayes_file, staging, destination):
+    """Create the complete native campaign before publishing it."""
+    working_folder_name = str(staging)
+    control = parameter_dict.control_dict
+    initial_type = control["initial_state_type"]
+    afterburner_type = control["afterburner_type"].lower()
+    shutil.copy2(parameter_file, staging)
 
-    if path.exists(working_folder_name) and args.continueFlag:
-        return
+    if bayes_file is not None:
+        saved_parameters = staging / "iEBE_parameters.txt"
+        shutil.copy2(bayes_file, saved_parameters)
+        bayes_file = saved_parameters
+    elif control["usePosteriorParameters"]:
+        posterior = Path(code_package_path, control["PosteriorChainFilePath"])
+        set_id = control["PosteriorParamSet"]
+        if set_id == -1:
+            generator = random.Random(None if seed == -1 else seed)
+            set_id = generator.randint(0, 1000000)
+        bayes_file = staging / "iEBE_parameters.txt"
+        subprocess.run([sys.executable, "parameterGenerator.py", str(set_id),
+                        str(control["PosteriorParamSetFlag"]), str(bayes_file),
+                        str(parameter_dict.mcglauber_dict['roots'])],
+                       cwd=posterior, check=True)
 
-    create_a_working_folder(working_folder_name)
+    if bayes_file is not None:
+        parameter_dict.update_parameters_bayesian(str(bayes_file))
+    parameter_dict.set_derived_settings()
+    parameter_dict.configure_polarization()
+    plan = initial_condition_jobs(parameter_dict, args.job_process_id,
+                                  args.n_jobs, args.n_hydro_per_job)
+    if (initial_type not in ("IPGlasma", "IPGlasma+KoMPoST")
+            or plan[0][0] != "self"):
+        control["save_ipglasma_results"] = False
+    if initial_type != "IPGlasma+KoMPoST":
+        control["save_kompost_results"] = False
+    parameter_dict.output_parameters_to_files(working_folder_name)
 
-    shutil.copy(args.par_dict, working_folder_name)
     code_path = path.join(code_package_path, "codes")
     if not args.nocopy:
-        code_path = path.join(working_folder_name, "codes")
-        shutil.copytree("{}/codes".format(code_package_path), code_path)
+        code_path = shutil.copytree(code_path, staging / "codes")
+    code_path = str(code_path)
+    cluster_name = args.cluster_name
+    n_jobs = args.n_jobs
+    for job, (database, first_event, hydro_events) in enumerate(plan):
+        generate_event_folders(
+            database, initial_type, code_package_path, code_path,
+            working_folder_name, cluster_name, job, first_event,
+            hydro_events, args.n_urqmd_per_hydro, n_threads, parameter_dict,
+            afterburner_type, control["EOSType"], control["EOSId"],
+            control["EOSFileName"], control["debugFlag"], str(destination))
 
-    usePosteriorParameters = False
-    if 'usePosteriorParameters' in parameter_dict.control_dict.keys():
-        usePosteriorParameters = (
-            parameter_dict.control_dict['usePosteriorParameters'])
-    if usePosteriorParameters:
-        if 'PosteriorChainFilePath' in parameter_dict.control_dict.keys():
-            posteriorChainFilePath = (
-                parameter_dict.control_dict['PosteriorChainFilePath'])
-            setId = parameter_dict.control_dict['PosteriorParamSet']
-            setFlag = parameter_dict.control_dict['PosteriorParamSetFlag']
-            if setId == -1:
-                if seed == -1:
-                    random.seed(time.time())
-                else:
-                    random.seed(seed)
-                setId = random.randint(0, 1000000)
-            paramFile = path.join(working_folder_name, "iEBE_parameters.txt")
-            subprocess.call(
-                "(cd {}/{}; python3 parameterGenerator.py {} {} {} {})".format(
-                    code_package_path, posteriorChainFilePath, setId, setFlag,
-                    paramFile, parameter_dict.mcglauber_dict['roots']),
-                shell=True)
+    # Keep the event plan for collection and later provenance checks.
+    with (staging / "event_plan.tsv").open("w") as plan_file:
+        for job, (database, first_event, hydro_events) in enumerate(plan):
+            plan_file.write(f"{job}\t{first_event}\t{hydro_events}\t{database}\n")
 
-    if args.bayes_file != "":
-        args.bayes_file = path.join(path.abspath("."), args.bayes_file)
-        status = subprocess.call(
-            "(cd {}/config; ".format(code_package_path)
-            + "python3 parameters_dict_master.py "
-            + "-path {} -par {} -b {} -seed {};)".format(
-                working_folder_name, path.abspath(args.par_dict),
-                args.bayes_file, seed),
-            shell=True)
-    elif usePosteriorParameters:
-        status = subprocess.call(
-            "(cd {}/config; ".format(code_package_path)
-            + "python3 parameters_dict_master.py "
-            + "-path {} -par {} -b {} -seed {};)".format(
-                working_folder_name, path.abspath(args.par_dict),
-                paramFile, seed),
-            shell=True)
-    else:
-        status = subprocess.call(
-            "(cd {}/config; ".format(code_package_path)
-            + "python3 parameters_dict_master.py "
-            + "-path {} -par {} -seed {};)".format(
-                working_folder_name, path.abspath(args.par_dict), seed),
-            shell=True)
-    if status != 0:
-        # the master has printed the reason
-        print("\U0001F6AB  The parameters could not be set, no jobs are "
-              "generated.")
-        exit(1)
-
-    if (initial_condition_type not in ("IPGlasma", "IPGlasma+KoMPoST")
-            or initial_condition_database != "self"):
-        parameter_dict.control_dict['save_ipglasma_results'] = False
-    if initial_condition_type != "IPGlasma+KoMPoST":
-        parameter_dict.control_dict['save_kompost_results'] = False
-    if 'compute_polarization' not in parameter_dict.control_dict.keys():
-        parameter_dict.control_dict['compute_polarization'] = False
-    if 'calculate_polarization' in parameter_dict.iss_dict.keys():
-        if parameter_dict.iss_dict['calculate_polarization'] == 1:
-            parameter_dict.control_dict['compute_polarization'] = True
-    if 'compute_photon_emission' not in parameter_dict.control_dict.keys():
-        parameter_dict.control_dict['compute_photon_emission'] = False
-
-    EOSType = 9
-    EOSId = 0
-    EOSFileName = "EoS.pkl"
-    if 'EOSType' in parameter_dict.control_dict.keys():
-        EOSType = parameter_dict.control_dict['EOSType']
-        EOSId = parameter_dict.control_dict['EOSId']
-        if 'EOSFileName' in parameter_dict.control_dict.keys():
-            EOSFileName = parameter_dict.control_dict['EOSFileName']
-
-    debugFlag = False
-    if 'debugFlag' in parameter_dict.control_dict.keys():
-        debugFlag = parameter_dict.control_dict['debugFlag']
-
-    cent_label = "XXX"
-    cent_label_pre = cent_label
-    if (initial_condition_database == "self"
-            or initial_condition_database == "fixCentrality"):
-        print("\U0001F375  Generate initial condition on the fly ... ")
-    else:
-        initial_condition_database = path.abspath(initial_condition_database)
-        print("\U0001F375  "
-              + "Pre-generated initial conditions from {} ...".format(
-                  initial_condition_database.format(cent_label)))
-
-    toolbar_width = 40
-    sys.stdout.write("\U0001F375  Generating {} jobs [{}]".format(
-        n_jobs, " "*toolbar_width))
-    sys.stdout.flush()
-    sys.stdout.write("\b"*(toolbar_width + 1))
-    event_id_offset = job_id
-    n_hydro_rescaled = n_hydro_per_job
-    for iev in range(n_jobs):
-        progress_i = (int(float(iev + 1)/n_jobs*toolbar_width)
-                      - int(float(iev)/n_jobs*toolbar_width))
-        for ii in range(progress_i):
-            sys.stdout.write("#")
-            sys.stdout.flush()
-        if (initial_condition_type in ('IPGlasma', 'IPGlasma+KoMPoST')
-                and parameter_dict.ipglasma_dict['type'] == 'minimumbias'):
-            precent_local = float(iev)/float(n_jobs)
-            for cen_min, cen_max, cen_label, cen_precent in centrality_list:
-                if precent_local >= cen_min and precent_local < cen_max:
-                    cent_label = cen_label
-                    rescale_factor = cen_precent/(cen_max - cen_min)
-                    n_hydro_rescaled = (max(
-                        1, int(n_hydro_per_job*rescale_factor + 0.1)))
-                    if cent_label != cent_label_pre:
-                        cent_label_pre = cent_label
-                        event_id_offset = 0
-                    break
-        generate_event_folders(initial_condition_database.format(cent_label),
-                               initial_condition_type, code_package_path,
-                               code_path, working_folder_name, cluster_name,
-                               iev, event_id_offset, n_hydro_rescaled,
-                               n_urqmd_per_hydro, n_threads, parameter_dict,
-                               afterburner_type, EOSType, EOSId, EOSFileName,
-                               debugFlag)
-        event_id_offset += n_hydro_rescaled
-    sys.stdout.write("\n")
-    sys.stdout.flush()
-
-    # copy script to collect final results
-    pwd = path.abspath(".")
-    script_path = path.join(code_package_path, "utilities")
-    shutil.copy(path.join(script_path, 'collect_events.sh'), pwd)
-    shutil.copy(path.join(script_path, 'combine_multiple_hdf5.py'), pwd)
-    script_path = (path.join(
-        code_package_path,
-        "codes/hadronic_afterburner_toolkit_code/ebe_scripts"))
-    shutil.copy(path.join(script_path, 'average_event_spvn_h5.py'), pwd)
-
-    walltime = '10:00:00'
-    if "walltime" in parameter_dict.control_dict.keys():
-        walltime = parameter_dict.control_dict["walltime"]
-    if cluster_name == "nersc":
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/NERSC/job_MPI_wrapper.py'),
-            working_folder_name)
-
-        n_nodes = max(1, int(n_jobs*n_threads/64))
-        if args.node_type.lower() == "knl":
-            n_nodes = max(1, int(n_jobs*n_threads/272))
-        generate_nersc_mpi_job_script(working_folder_name,
-                                      args.node_type.lower(), n_nodes,
-                                      n_threads, int(n_jobs/n_nodes), walltime)
-
-    if cluster_name == "wsugrid":
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/WSUgrid/submit_all_jobs.sh'), pwd)
+    walltime = control["walltime"]
+    node_type = args.node_type.lower()
+    launch_folder = str(destination)
+    root = Path(code_package_path)
+    if cluster_name in ("nersc", "stampede2", "anvil"):
+        cluster_folder = {"nersc": "NERSC", "stampede2": "Stampede2",
+                          "anvil": "Anvil"}[cluster_name]
+        shutil.copy2(root / "Cluster_supports" / cluster_folder /
+                     "job_MPI_wrapper.py", staging)
+        for tool in ("collect_events.sh", "combine_multiple_hdf5.py"):
+            shutil.copy2(root / "utilities" / tool, staging)
 
     if cluster_name == "stampede2":
-        nThreadsPerNode = 1
-        if args.node_type.lower() == "skx":
-            nThreadsPerNode = 96
-        elif args.node_type.lower() == "knl":
-            nThreadsPerNode = 272
-        elif args.node_type.lower() == "icx":
-            nThreadsPerNode = 160
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/Stampede2/job_MPI_wrapper.py'),
-            working_folder_name)
-        n_nodes = max(1, int(n_jobs*n_threads/nThreadsPerNode))
-        if n_nodes*nThreadsPerNode < n_jobs*n_threads:
-            n_nodes += 1
-
-        generate_Stampede2_mpi_job_script(working_folder_name,
-                                          args.node_type.lower(), n_nodes,
-                                          n_jobs, n_threads, walltime)
-        script_path = path.join(code_package_path, "utilities")
-        shutil.copy(path.join(script_path, 'collect_events.sh'),
-                    working_folder_name)
-        shutil.copy(path.join(script_path, 'combine_multiple_hdf5.py'),
-                    working_folder_name)
-
-    if cluster_name == "anvil":
-        nThreadsPerNode = 128
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/Anvil/job_MPI_wrapper.py'),
-            working_folder_name)
-        n_nodes = max(1, int(n_jobs*n_threads/nThreadsPerNode))
-        nTaskPerNode = int(nThreadsPerNode/n_threads)
-        if n_nodes*nThreadsPerNode < n_jobs*n_threads:
-            n_nodes += 1
-
-        generate_Anvil_mpi_job_script(working_folder_name,
-                                      args.node_type.lower(), n_nodes,
-                                      nTaskPerNode, n_threads, walltime)
-        script_path = path.join(code_package_path, "utilities")
-        shutil.copy(path.join(script_path, 'collect_events.sh'),
-                    working_folder_name)
-        shutil.copy(path.join(script_path, 'combine_multiple_hdf5.py'),
-                    working_folder_name)
+        capacities = {"skx": 96, "knl": 272, "icx": 160}
+        n_nodes, _ = mpi_layout(n_jobs, n_threads,
+                                capacities.get(node_type, capacities["skx"]))
+        generate_Stampede2_mpi_job_script(
+            working_folder_name, node_type, n_nodes, n_jobs, n_threads,
+            walltime, launch_folder)
+    elif cluster_name == "anvil":
+        n_nodes, tasks_per_node = mpi_layout(n_jobs, n_threads, 128)
+        generate_Anvil_mpi_job_script(
+            working_folder_name, node_type, n_nodes, n_jobs, tasks_per_node,
+            n_threads, walltime, launch_folder)
+    elif cluster_name == "nersc":
+        capacity = 272 if node_type == "knl" else 64
+        n_nodes, tasks_per_node = mpi_layout(n_jobs, n_threads, capacity)
+        generate_nersc_mpi_job_script(
+            working_folder_name, node_type, n_nodes, n_jobs, n_threads,
+            tasks_per_node, walltime, launch_folder)
 
 
 if __name__ == "__main__":

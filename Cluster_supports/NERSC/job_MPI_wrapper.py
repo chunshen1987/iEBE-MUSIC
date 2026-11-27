@@ -1,25 +1,9 @@
 #!/usr/bin/env python3
+"""Run one generated job per MPI rank."""
 
 from mpi4py import MPI
 from subprocess import call
 import sys
-from os import chdir
 
-#def print_Usage():
-#    print("Usage: {} n_threads job_id0 ".format(sys.argv[0]))
-#
-#try:
-#    n_threads = int(sys.argv[1])
-#    job_id    = int(sys.argv[2])
-#except IndexError:
-#    print_Usage()
-#    exit(0)
-
-comm = MPI.COMM_WORLD
-size = comm.Get_size()
-rank = comm.Get_rank()
-
-#event_id = rank + n_threads*(job_id - 1)
-event_id = rank
-chdir("event_{}".format(event_id))
-call("bash submit_job.script", shell=True)
+event_id = MPI.COMM_WORLD.Get_rank()
+sys.exit(call(["bash", "submit_job.script"], cwd=f"event_{event_id}"))

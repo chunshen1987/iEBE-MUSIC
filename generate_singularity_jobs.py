@@ -7,11 +7,14 @@
 import sys
 from os import path, mkdir
 import shutil
-import subprocess
 import argparse
-import tempfile
-from math import ceil
-from glob import glob
+from math import isfinite
+from pathlib import Path
+from shlex import quote
+
+from utilities.job_generation import (load_parameter_master, mpi_layout,
+                                      staged_job_directory,
+                                      validate_run_parameters)
 
 support_cluster_list = [
     "wsugrid", "osg", "local", "stampede2", "anvil", "csd3", "nersc", "roihu"
@@ -49,8 +52,8 @@ def write_script_header(cluster, script, n_threads, event_id, walltime,
 #SBATCH -e job.err
 #SBATCH -o job.log
 
-cd {4:s}
-""".format(event_id, n_threads, mem, walltime, working_folder,
+cd -- {4:s} || exit $?
+""".format(event_id, n_threads, mem, walltime, quote(working_folder),
            account_line(account)))
     elif cluster == "roihu":
         # the event script is run by the job array (submit_jobArr.script)
@@ -83,7 +86,7 @@ module purge
 
 
 def generate_Stampede2_mpi_job_script(folder_name, nodeType, n_nodes, n_jobs,
-                                      n_threads, walltime, account):
+                                      n_threads, walltime, account, launch_folder):
     """This function generates job script for Stampede2"""
     working_folder = folder_name
 
@@ -102,9 +105,12 @@ def generate_Stampede2_mpi_job_script(folder_name, nodeType, n_nodes, n_jobs,
 #SBATCH -p {0:s}
 #SBATCH -N {1:d}
 #SBATCH -n {2:d}
+#SBATCH --cpus-per-task={4:d}
 #SBATCH -t {3:s}
 {5}##SBATCH -A TG-PHY200093
 
+set -e
+cd -- {6:s}
 source $WORK/iEBE-MUSIC/Cluster_supports/Stampede2/bashrc
 
 export OMP_PROC_BIND=true
@@ -118,20 +124,18 @@ ibrun python3 job_MPI_wrapper.py
 
 # after all runs finish, collect results into one hdf5 file
 # and transfer it to $WORK
-rm -fr temp
-mkdir temp
-./collect_events_singularity.sh `pwd` temp
-mkdir -p $WORK/RESULTS
-cp -r temp/* $WORK/RESULTS/
-rm -fr `pwd`
+mkdir -p temp
+./collect_events_singularity.sh "$PWD" temp
+mkdir -p "$WORK/RESULTS"
+cp -r temp/* "$WORK/RESULTS/"
 
 """.format(queueName, n_nodes, n_jobs, walltime, n_threads,
-           account_line(account)))
+           account_line(account), quote(launch_folder)))
     script.close()
 
 
-def generate_Anvil_mpi_job_script(folder_name, queueName, n_nodes, nTaskPerNode,
-                                  n_threads, walltime, account):
+def generate_Anvil_mpi_job_script(folder_name, queueName, n_nodes, n_jobs, nTaskPerNode,
+                                  n_threads, walltime, account, launch_folder):
     """This function generates job script for Anvil"""
     working_folder = folder_name
 
@@ -145,11 +149,14 @@ def generate_Anvil_mpi_job_script(folder_name, queueName, n_nodes, nTaskPerNode,
 #SBATCH -e job.e%j
 #SBATCH -p {0:s}
 #SBATCH --nodes={1:d}
+#SBATCH --ntasks={6:d}
 #SBATCH --ntasks-per-node={2:d}
 #SBATCH --cpus-per-task={4:d}
 #SBATCH --time={3:s}
 {5}
-source $PROJECT/iEBE-MUSIC/Cluster_supports/Anvil/bashrc
+set -e
+cd -- {7:s}
+source "$PROJECT/iEBE-MUSIC/Cluster_supports/Anvil/bashrc"
 
 export OMP_PROC_BIND=true
 export OMP_PLACES=threads
@@ -159,20 +166,18 @@ mpirun -np $SLURM_NTASKS python3 job_MPI_wrapper.py
 
 # after all runs finish, collect results into one hdf5 file
 # and transfer it to $PROJECT
-rm -fr temp
-mkdir temp
-./collect_events_singularity.sh `pwd` temp
-mkdir -p $PROJECT/RESULTS
-cp -r temp/* $PROJECT/RESULTS/
-rm -fr `pwd`
+mkdir -p temp
+./collect_events_singularity.sh "$PWD" temp
+mkdir -p "$PROJECT/RESULTS"
+cp -r temp/* "$PROJECT/RESULTS/"
 
 """.format(queueName, n_nodes, nTaskPerNode, walltime, n_threads,
-           account_line(account)))
+           account_line(account), n_jobs, quote(launch_folder)))
     script.close()
 
 
 def generate_csd3_job_array_script(folder_name, queueName, n_jobs, n_threads,
-                                   walltime, account):
+                                   walltime, account, launch_folder):
     """This function generates job script for csd3"""
     working_folder = folder_name
 
@@ -206,16 +211,17 @@ def generate_csd3_job_array_script(folder_name, queueName, n_jobs, n_threads,
 source /home/ir-shen2/rds/rds-iris-ip012-hCZCEbPdvZ8/chun/iEBE-MUSIC/Cluster_supports/CSD3/bashrc
 source /home/ir-shen2/rds/rds-iris-ip012-hCZCEbPdvZ8/chun/venv/bin/activate
 
-cd event_$SLURM_ARRAY_TASK_ID
-bash submit_job.script
+cd -- {6:s}/"event_$SLURM_ARRAY_TASK_ID" || exit $?
+exec bash submit_job.script
 
 """.format(queueName, walltime, n_threads, mem, n_jobs - 1,
-           account_line(account)))
+           account_line(account), quote(launch_folder)))
     script.close()
 
 
 def generate_roihu_job_array_script(folder_name, queueName, n_jobs, n_threads,
-                                    mem_per_cpu, walltime, account):
+                                    mem_per_cpu, walltime, account,
+                                    launch_folder):
     """This function generates the job array script for Roihu (CSC)"""
     working_folder = folder_name
 
@@ -243,17 +249,17 @@ def generate_roihu_job_array_script(folder_name, queueName, n_jobs, n_threads,
 
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
-cd {6:s}/event_$SLURM_ARRAY_TASK_ID
-bash submit_job.script
+cd -- {6:s}/"event_$SLURM_ARRAY_TASK_ID" || exit $?
+exec bash submit_job.script
 
 """.format(account_line(account), queueName, n_threads, mem_per_cpu,
-           walltime, n_jobs - 1, working_folder))
+           walltime, n_jobs - 1, quote(launch_folder)))
     script.close()
 
 
 def generate_nersc_mpi_job_script(folder_name, queueName, n_nodes, nTasks,
                                   n_threads, walltime, singularityImage,
-                                  account):
+                                  account, launch_folder):
     """This function generates job script for NERSC"""
     working_folder = folder_name
 
@@ -273,6 +279,8 @@ def generate_nersc_mpi_job_script(folder_name, queueName, n_nodes, nTasks,
 #SBATCH --cpus-per-task={5:d}
 #SBATCH --time={4:s}
 {6}
+set -e
+cd -- {7:s}
 export OMP_PROC_BIND=true
 export OMP_PLACES=threads
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
@@ -281,131 +289,80 @@ srun -n $SLURM_NTASKS python3 job_MPI_wrapper.py
 
 # after all runs finish, collect results into one hdf5 file
 # and transfer it to $PROJECT
-rm -fr temp
-mkdir temp
-./collect_events_singularity.sh `pwd` temp
-mkdir -p $SCRATCH/RESULTS
-cp -r temp/* $SCRATCH/RESULTS/
-rm -fr `pwd`
+mkdir -p temp
+./collect_events_singularity.sh "$PWD" temp
+mkdir -p "$SCRATCH/RESULTS"
+cp -r temp/* "$SCRATCH/RESULTS/"
 
 """.format(singularityImage, queueName, n_nodes, nTasks, walltime, n_threads,
-           account_line(account)))
+           account_line(account), quote(launch_folder)))
     script.close()
 
 
-def generate_event_folders(workingFolder, clusterName, eventId,
-                           singularityRepoPath, executeScript, parameterFile,
-                           bayesParamFile, eventId0, nHydroEvents, nUrQMD,
-                           nThreads, seed, wallTime, account):
-    """This function creates the event folder structure"""
-    eventFolder = path.join(workingFolder, 'event_{}'.format(eventId))
-    mkdir(eventFolder)
-
-    # generate job running script
-    workingFolderName = workingFolder.split('/')[-1]
-    workFolderPath = "playground_{0}_{1}".format(workingFolderName, eventId)
-    if clusterName == "stampede2":
-        workFolderPath = "/tmp/" + workFolderPath
-    if clusterName == "csd3":
-        workFolderPath = "/local/" + workFolderPath
-    if clusterName == "wsugrid":
-        workFolderPath = "/tmp/" + workFolderPath
-    if clusterName == "roihu":
-        # node-local disk of the job, expanded when the job runs
-        workFolderPath = "$TMPDIR/" + workFolderPath
-    workFolderName = workFolderPath.split('/')[-1]
-    executeScriptName = executeScript.split('/')[-1]
-    parameterFileName = parameterFile.split('/')[-1]
-    containerExec = "singularity exec {}".format(singularityRepoPath)
-    collectExec = ""
-    if clusterName == "roihu":
-        # the project disks and the local disk of the job are not bound into
-        # the container by default; the results are collected inside the
-        # container too, so that the nodes need no Python packages
-        containerExec = ('apptainer exec --bind="/scratch,/projappl,$TMPDIR" '
-                         '{}'.format(singularityRepoPath))
-        collectExec = containerExec + " "
-    script = open(path.join(eventFolder, "submit_job.script"), "w")
-    write_script_header(clusterName, script, nThreads, eventId, wallTime,
-                        eventFolder, account)
-    if clusterName == "nersc":
-        script.write("""
-h5Stat=`ls *.h5 2>/dev/null`
-
-if [ -z "$h5Stat" ]
-then
-
-    shifter ./{0} {1} {2} {3} {4} {5} {6} {7} {8}
-
-""".format(executeScriptName, workFolderPath, parameterFileName, eventId0,
-           nHydroEvents, nUrQMD, nThreads, seed,
-           bayesParamFile.split('/')[-1]))
+def generate_event_folders(staging, destination, cluster, job,
+                           image, launcher, parameter_file, bayes_file,
+                           first_event, n_hydro, n_urqmd, n_threads, seed,
+                           walltime, account, collector, expected_events):
+    """Stage the inputs and generate a launcher that publishes one archive."""
+    event_folder = staging / f"event_{job}"
+    event_folder.mkdir()
+    launch_folder = destination / event_folder.name
+    scratch_name = f"playground_{destination.name}_{job}"
+    if cluster == "roihu":
+        work_path = ('"${TMPDIR:?TMPDIR is required on Roihu}"/'
+                     + quote(scratch_name))
+        runtime = ('apptainer exec --bind="/scratch,/projappl,$TMPDIR" '
+                   + quote(image))
+    elif cluster == "nersc":
+        work_path = quote(scratch_name)
+        runtime = "shifter"
     else:
-        script.write("""
-h5Stat=`ls *.h5 2>/dev/null`
+        scratch = {"stampede2": "/tmp", "csd3": "/local", "wsugrid": "/tmp"}
+        work_path = quote(path.join(scratch.get(cluster, ""), scratch_name))
+        runtime = f"singularity exec {quote(image)}"
 
-if [ -z "$h5Stat" ]
-then
+    arguments = [
+        quote("./" + launcher.name), '"$work"', quote(parameter_file.name),
+        str(first_event), str(n_hydro), str(n_urqmd), str(n_threads), str(seed),
+    ]
+    if bayes_file is not None:
+        arguments.append(quote(bayes_file.name))
+    output = f"RESULTS_{job}.h5"
+    expected = "" if expected_events is None else f" --expected {expected_events}"
+    collect = f"{runtime} python3 ./collect_job_results.py {output}{expected}"
 
-    {0} ./{1} {2} {3} {4} {5} {6} {7} {8} {9}
-
-""".format(containerExec, executeScriptName, workFolderPath,
-           parameterFileName, eventId0, nHydroEvents, nUrQMD, nThreads, seed,
-           bayesParamFile.split('/')[-1]))
-    if clusterName == "anvil":
-        script.write("""
-
-    source $PROJECT/iEBE-MUSIC/Cluster_supports/Anvil/bashrc
-""")
-    script.write("""
-    mkdir -p temp
-    {3}./collect_events.sh {0} temp
-    mv temp/{1}/{1}.h5 RESULTS_{2}.h5
+    with (event_folder / "submit_job.script").open("w") as script:
+        write_script_header(cluster, script, n_threads, job, walltime,
+                            str(launch_folder), account)
+        script.write("\nset -e\n")
+        if cluster != "wsugrid":
+            script.write('cd -- "$(dirname -- "$0")"\n')
+        script.write(f"""
+if [ -s {output} ] && {collect}; then
+    exit 0
 fi
-""".format(workFolderPath, workFolderName, eventId, collectExec))
-    script.close()
+work={work_path}
+{runtime} {" ".join(arguments)}
+{collect} --work "$work"
+""")
 
-    # copy files
-    shutil.copy(executeScript, eventFolder)
-    shutil.copy(parameterFile, eventFolder)
-    if bayesParamFile != "":
-        shutil.copy(bayesParamFile, eventFolder)
-
-
-def create_a_working_folder(workfolder_path):
-    try:
-        mkdir(workfolder_path)
-    except FileExistsError:
-        print("The folder {} exists, do you want to delete it?".format(
-            workfolder_path))
-        user_answer = input()
-        if 'y' in user_answer:
-            shutil.rmtree(workfolder_path)
-            mkdir(workfolder_path)
-        else:
-            print("bye~\n")
-            exit(0)
+    for filename in (launcher, parameter_file, collector):
+        shutil.copy2(filename, event_folder)
+    launcher_copy = event_folder / launcher.name
+    launcher_copy.chmod(launcher_copy.stat().st_mode | 0o100)
+    if bayes_file is not None:
+        shutil.copy2(bayes_file, event_folder)
 
 
-def check_parameters(code_package_path, par_dict, bayes_file):
-    """Applies the user dictionary and the parameter file with the master,
-    as every job does when it starts, so that an error in them stops the job
-    generation instead of every job"""
-    command = [sys.executable, "parameters_dict_master.py",
-               "-par", path.abspath(par_dict), "-seed", "1"]
-    if bayes_file != "":
-        command += ["-b", path.abspath(bayes_file)]
-    with tempfile.TemporaryDirectory() as output_folder:
-        result = subprocess.run(command + ["-path", output_folder],
-                                cwd=path.join(code_package_path, "config"),
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT,
-                                universal_newlines=True)
-    if result.returncode != 0:
-        sys.exit("{}\U0001F6AB  The parameters of {}{} cannot be used, no "
-                 "jobs are generated.".format(
-                     result.stdout, par_dict,
-                     " and " + bayes_file if bayes_file != "" else ""))
+def check_parameters(code_package_path, par_dict, bayes_file, seed):
+    """Validate model inputs before creating jobs on the host."""
+    master = load_parameter_master(code_package_path)
+    master.update_parameters_dict(str(par_dict), seed)
+    if bayes_file is not None:
+        master.update_parameters_bayesian(str(bayes_file))
+    validate_run_parameters(master)
+    master.set_derived_settings()
+    return master
 
 
 def main():
@@ -508,168 +465,134 @@ def main():
         parser.print_help()
         exit(0)
 
-    # print out all the arguments
-    print("="*40)
-    print("\U0000269B   Input parameters")
-    print("="*40)
-    for iarg in vars(args):
-        print("\U0000269B   {}: {}".format(iarg, getattr(args, iarg)))
-    print("="*40)
+    cluster = args.cluster_name.lower()
+    if cluster not in support_cluster_list:
+        parser.error(f"Unknown cluster {args.cluster_name}; choose from "
+                     + ", ".join(support_cluster_list))
+    for option in ("n_jobs", "n_hydro_per_job", "n_threads"):
+        if getattr(args, option) < 1:
+            parser.error(f"--{option} must be positive")
+    if args.job_process_id < 0:
+        parser.error("--job_process_id must be nonnegative")
+    if args.random_seed < -1:
+        parser.error("--random_seed must be -1 or nonnegative")
+    if not isfinite(args.mem_per_cpu) or args.mem_per_cpu <= 0:
+        parser.error("--mem_per_cpu must be finite and positive")
 
+    package_root = Path(__file__).resolve().parent
+    destination = Path(path.abspath(args.working_folder_name))
+    parameter_file = Path(path.abspath(args.par_dict))
+    bayes_file = Path(path.abspath(args.bayes_file)) if args.bayes_file else None
+    if args.executeScript:
+        launcher = Path(path.abspath(args.executeScript))
+    elif cluster == "roihu":
+        launcher = package_root / "Cluster_supports/Roihu/run_apptainer.sh"
+    else:
+        launcher = package_root / "Cluster_supports/WSUgrid/run_singularity.sh"
+    collector = package_root / "utilities/collect_job_results.py"
+
+    image = args.singularity
+    if cluster != "nersc" and "://" not in image:
+        image = path.abspath(image)
+        if not path.isfile(image):
+            parser.error(f"Container image not found: {image}")
+    inputs = [parameter_file, launcher, collector]
+    if bayes_file is not None:
+        inputs.append(bayes_file)
+    for filename in inputs:
+        if not filename.is_file():
+            parser.error(f"Input file not found: {filename}")
+    reserved = {"submit_job.script"}
+    for filename in inputs:
+        if (filename.name in reserved
+                or (filename.name.startswith("RESULTS_")
+                    and filename.suffix == ".h5")):
+            parser.error(f"Conflicting job input name: {filename.name}")
+        reserved.add(filename.name)
+
+    account = args.account or default_account_list.get(cluster, "")
     try:
-        working_folder_name = args.working_folder_name
-        cluster_name = args.cluster_name.lower()
-        n_jobs = args.n_jobs
-        n_hydro_per_job = args.n_hydro_per_job
-        n_threads = args.n_threads
-        seed = args.random_seed
-        singularityRepoPath = path.abspath(args.singularity)
-        executeScript = args.executeScript
-        parameterFile = args.par_dict
-        job_id0 = args.job_process_id
-        account = args.account
-    except:
-        parser.print_help()
-        exit(0)
+        parameters = check_parameters(package_root, parameter_file, bayes_file,
+                                      args.random_seed)
+        walltime = parameters.control_dict["walltime"]
+        expected_events = args.n_hydro_per_job
+        if (parameters.control_dict["initial_state_type"] in
+                ("IPGlasma", "IPGlasma+KoMPoST")
+                and parameters.ipglasma_dict["type"] == "minimumbias"):
+            # The inner generator may rescale the number of events.
+            expected_events = None
+        with staged_job_directory(destination) as staging:
+            shutil.copy2(parameter_file, staging)
+            if bayes_file is not None:
+                shutil.copy2(bayes_file, staging)
+            n_urqmd = args.n_threads
+            if args.node_type.lower() == "knl":
+                n_urqmd = max(1, args.n_threads//4)
+            for job in range(args.n_jobs):
+                first_event = args.job_process_id + job*args.n_hydro_per_job
+                generate_event_folders(
+                    staging, destination, cluster, job, image, launcher,
+                    parameter_file, bayes_file, first_event, args.n_hydro_per_job,
+                    n_urqmd, args.n_threads, args.random_seed, walltime, account,
+                    collector, expected_events)
+            generate_batch_scripts(staging, destination, cluster, args,
+                                   package_root, walltime, account)
+        helpers = ["utilities/collect_events_singularity.sh",
+                   "utilities/combine_multiple_hdf5.py"]
+        if cluster == "wsugrid":
+            helpers.append("Cluster_supports/WSUgrid/submit_all_jobs.sh")
+        if cluster == "roihu":
+            helpers.append("Cluster_supports/Roihu/collect_results.sh")
+        for filename in helpers:
+            shutil.copy2(package_root / filename, ".")
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(f"Generated {args.n_jobs} container jobs in {destination}")
+    if cluster == "roihu":
+        submission = destination / "submit_jobArr.script"
+        print("Submit with: sbatch " + quote(str(submission)))
 
-    if account == "":
-        account = default_account_list.get(cluster_name, "")
 
-    nUrQMD = n_threads
-    if args.node_type.lower() == "knl":
-        nUrQMD = max(1, int(n_threads/4))
-
-    code_package_path = path.abspath(path.dirname(__file__))
-    if executeScript == "":
-        executeScript = path.join(code_package_path,
-                                  'Cluster_supports/WSUgrid/run_singularity.sh')
-        if cluster_name == "roihu":
-            executeScript = path.join(code_package_path,
-                                      'Cluster_supports/Roihu/run_apptainer.sh')
-    par_diretory = path.dirname(path.abspath(args.par_dict))
-    sys.path.insert(0, par_diretory)
-    parameter_dict = __import__(args.par_dict.split('.py')[0].split("/")[-1])
-    wallTime = parameter_dict.control_dict['walltime']
-    check_parameters(code_package_path, args.par_dict, args.bayes_file)
-
-    working_folder_name = path.abspath(working_folder_name)
-    create_a_working_folder(working_folder_name)
-
-    shutil.copy(args.par_dict, working_folder_name)
-    if args.bayes_file != "":
-        shutil.copy(args.bayes_file, working_folder_name)
-
-    toolbar_width = 40
-    sys.stdout.write("\U0001F375  Generating {} jobs [{}]".format(
-        n_jobs, " "*toolbar_width))
-    sys.stdout.flush()
-    sys.stdout.write("\b"*(toolbar_width + 1))
-    for i_job in range(n_jobs):
-        progress_i = (int(float(i_job + 1)/n_jobs*toolbar_width)
-                      - int(float(i_job)/n_jobs*toolbar_width))
-        for ii in range(progress_i):
-            sys.stdout.write("#")
-            sys.stdout.flush()
-        event_id0 = job_id0 + i_job*n_hydro_per_job
-        generate_event_folders(working_folder_name, cluster_name, i_job,
-                               singularityRepoPath, executeScript,
-                               parameterFile, args.bayes_file, event_id0,
-                               n_hydro_per_job, nUrQMD, n_threads, seed,
-                               wallTime, account)
-    sys.stdout.write("\n")
-    sys.stdout.flush()
-
-    # copy script to collect final results
-    pwd = path.abspath(".")
-    script_path = path.join(code_package_path, "utilities")
-    shutil.copy(path.join(script_path, 'collect_events_singularity.sh'), pwd)
-    shutil.copy(path.join(script_path, 'combine_multiple_hdf5.py'), pwd)
-
-    if cluster_name == "wsugrid":
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/WSUgrid/submit_all_jobs.sh'), pwd)
+def generate_batch_scripts(staging, destination, cluster_name, args,
+                           code_package_path, wallTime, account):
+    working_folder_name = str(staging)
+    n_jobs, n_threads = args.n_jobs, args.n_threads
+    node_type = args.node_type.lower()
+    launch_folder = str(destination)
+    root = Path(code_package_path)
+    if cluster_name in ("nersc", "stampede2", "anvil"):
+        cluster_folder = {"nersc": "NERSC", "stampede2": "Stampede2",
+                          "anvil": "Anvil"}[cluster_name]
+        shutil.copy2(root / "Cluster_supports" / cluster_folder /
+                     "job_MPI_wrapper.py", staging)
+        for tool in ("collect_events_singularity.sh", "combine_multiple_hdf5.py"):
+            shutil.copy2(root / "utilities" / tool, staging)
 
     if cluster_name == "stampede2":
-        nThreadsPerNode = 1
-        if args.node_type.lower() == "skx":
-            nThreadsPerNode = 96
-        elif args.node_type.lower() == "knl":
-            nThreadsPerNode = 272
-        elif args.node_type.lower() == "icx":
-            nThreadsPerNode = 160
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/Stampede2/job_MPI_wrapper.py'),
-            working_folder_name)
-        n_nodes = max(1, int(n_jobs*n_threads/nThreadsPerNode))
-        if n_nodes*nThreadsPerNode < n_jobs*n_threads:
-            n_nodes += 1
-
-        generate_Stampede2_mpi_job_script(working_folder_name,
-                                          args.node_type.lower(), n_nodes,
-                                          n_jobs, n_threads, wallTime,
-                                          account)
-        shutil.copy(path.join(script_path, 'collect_events_singularity.sh'),
-                    working_folder_name)
-        shutil.copy(path.join(script_path, 'combine_multiple_hdf5.py'),
-                    working_folder_name)
-
-    if cluster_name == "anvil":
-        nThreadsPerNode = 128
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/Anvil/job_MPI_wrapper.py'),
-            working_folder_name)
-        n_nodes = max(1, int(n_jobs*n_threads/nThreadsPerNode))
-        nTaskPerNode = int(nThreadsPerNode/n_threads)
-        if n_nodes*nThreadsPerNode < n_jobs*n_threads:
-            n_nodes += 1
-
-        generate_Anvil_mpi_job_script(working_folder_name,
-                                      args.node_type.lower(), n_nodes,
-                                      nTaskPerNode, n_threads, wallTime,
-                                      account)
-        shutil.copy(path.join(script_path, 'collect_events_singularity.sh'),
-                    working_folder_name)
-        shutil.copy(path.join(script_path, 'combine_multiple_hdf5.py'),
-                    working_folder_name)
-
-    if cluster_name == "nersc":
-        nThreadsPerNode = 256
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/NERSC/job_MPI_wrapper.py'),
-            working_folder_name)
-        n_nodes = max(1, int(n_jobs*n_threads/nThreadsPerNode))
-        if n_nodes*nThreadsPerNode < n_jobs*n_threads:
-            n_nodes += 1
-
-        generate_nersc_mpi_job_script(working_folder_name,
-                                      args.node_type.lower(), n_nodes, n_jobs,
-                                      n_threads, wallTime, args.singularity,
-                                      account)
-        shutil.copy(path.join(script_path, 'collect_events_singularity.sh'),
-                    working_folder_name)
-        shutil.copy(path.join(script_path, 'combine_multiple_hdf5.py'),
-                    working_folder_name)
-
-    if cluster_name == "csd3":
-        generate_csd3_job_array_script(working_folder_name,
-                                       args.node_type.lower(), n_jobs,
-                                       n_threads, wallTime, account)
-
-    if cluster_name == "roihu":
-        generate_roihu_job_array_script(working_folder_name,
-                                        args.node_type.lower(), n_jobs,
-                                        n_threads, args.mem_per_cpu, wallTime,
-                                        account)
-        # collects the results in the container
-        shutil.copy(
-            path.join(code_package_path,
-                      'Cluster_supports/Roihu/collect_results.sh'), pwd)
-        print("🚀  Submit with: sbatch {}".format(
-            path.join(working_folder_name, "submit_jobArr.script")))
+        capacities = {"skx": 96, "knl": 272, "icx": 160}
+        n_nodes, _ = mpi_layout(n_jobs, n_threads,
+                                capacities.get(node_type, capacities["skx"]))
+        generate_Stampede2_mpi_job_script(
+            working_folder_name, node_type, n_nodes, n_jobs, n_threads,
+            wallTime, account, launch_folder)
+    elif cluster_name == "anvil":
+        n_nodes, tasks_per_node = mpi_layout(n_jobs, n_threads, 128)
+        generate_Anvil_mpi_job_script(
+            working_folder_name, node_type, n_nodes, n_jobs, tasks_per_node,
+            n_threads, wallTime, account, launch_folder)
+    elif cluster_name == "nersc":
+        n_nodes, _ = mpi_layout(n_jobs, n_threads, 256)
+        generate_nersc_mpi_job_script(
+            working_folder_name, node_type, n_nodes, n_jobs, n_threads,
+            wallTime, args.singularity, account, launch_folder)
+    elif cluster_name == "csd3":
+        generate_csd3_job_array_script(
+            working_folder_name, node_type, n_jobs, n_threads, wallTime,
+            account, launch_folder)
+    elif cluster_name == "roihu":
+        generate_roihu_job_array_script(
+            working_folder_name, node_type, n_jobs, n_threads, args.mem_per_cpu,
+            wallTime, account, launch_folder)
 
 
 if __name__ == "__main__":
