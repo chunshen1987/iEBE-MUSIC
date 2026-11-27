@@ -70,13 +70,24 @@ if [ $status -ne 0 ]; then
 fi
 
 # compile MUSIC
-echo -e "${Green}compile MUSIC ... ${NC}"
+music_cmake_options=(-Dcuda=OFF)
+if command -v nvcc >/dev/null 2>&1; then
+    # Docker builds typically have no visible GPU. An explicit architecture
+    # also embeds PTX for newer GPUs without relying on CMake's native mode.
+    music_cuda_architectures="${CUDAARCHS:-70;80}"
+    music_cmake_options=(-Dcuda=ON
+                         "-DCMAKE_CUDA_ARCHITECTURES=${music_cuda_architectures}")
+    echo -e "${Green}compile MUSIC with CUDA (architectures: ${music_cuda_architectures}) ... ${NC}"
+else
+    echo -e "${Green}compile MUSIC ... ${NC}"
+fi
 (
+    set -e
     cd MUSIC_code
     rm -fr build
     mkdir -p build
     cd build
-    CC=${CCFlag} CXX=${CXXFlag} cmake .. -Dlink_with_lib=OFF
+    CC=${CCFlag} CXX=${CXXFlag} cmake .. -Dlink_with_lib=OFF "${music_cmake_options[@]}"
     make -j${number_of_cores_to_compile}
     make install
 )

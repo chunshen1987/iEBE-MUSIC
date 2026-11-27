@@ -39,9 +39,11 @@ docker run --rm --gpus all iebe-music:osg-cuda-local nvidia-smi
 ```
 
 Launch a shell with GPU access and the current directory mounted as `/work`
-to build or run your CUDA code. The iEBE-MUSIC packages retain their existing
-build options. See the [investigation report](../docs/2026-11-27-cuda-container.md)
-for a kernel smoke test.
+to build or run your CUDA code. The CUDA images build MUSIC for NVIDIA V100
+(compute capability 7.0) and A100 (8.0) by default.
+Set `music_dict["gpu_backend"] = 3` in your parameter file to use it.
+See the [investigation report](../docs/2026-11-27-cuda-container.md) for
+architecture selection and a kernel smoke test.
 
 ```bash
 docker run --rm -it --gpus all \
