@@ -8,6 +8,7 @@ from os import path, mkdir, remove, listdir, makedirs, symlink
 import shutil
 import subprocess
 import argparse
+from shlex import quote
 import pickle
 import random
 import time
@@ -255,14 +256,15 @@ def generate_full_job_script(cluster_name, folder_name, database, initial_type,
 
     script.write("""
 python3 hydro_plus_UrQMD_driver.py {0:s} {1:s} {2:d} {3:d} {4:d} {5:d} {6} {7} {8} {9} $seed_add {10} {11} {12} {13:s} {14:s}
-""".format(initial_type, database, n_hydro, ev0_id, n_urqmd, n_threads,
+""".format(quote(initial_type), quote(database), n_hydro, ev0_id, n_urqmd,
+           n_threads,
            para_dict.control_dict["save_ipglasma_results"],
            para_dict.control_dict["save_kompost_results"],
            para_dict.control_dict["save_hydro_surfaces"],
            para_dict.control_dict["save_UrQMD_files"],
            para_dict.control_dict["compute_polarization"],
            para_dict.control_dict["compute_photon_emission"], enableCheckPoint,
-           afterburner_type, kompostFileName))
+           quote(afterburner_type), quote(kompostFileName)))
     script.write("""
 
 status=$?
@@ -285,10 +287,12 @@ results_folder={0:s}
 evid=$1
 
 (
+set -e -o pipefail
 cd ipglasma
 
 mkdir -p $results_folder
 rm -fr $results_folder/*
+rm -f *.dat
 
 """.format(results_folder))
 
@@ -314,14 +318,19 @@ fi
 """.format(logfile))
 
     script.write("""
+shopt -s nullglob
 for ifile in *.dat
 do
     filename=$(echo ${ifile} | sed "s/0.dat/${evid}.dat/")
     cat ${ifile} | sed 's$N/A$0.0$g' | sed 's/Q_s/#Q_s/' > $results_folder/${filename}
     rm -fr ${ifile}
 done
-mv run.log $results_folder/
-mv run.err $results_folder/
+for logfile in run.log run.err
+do
+    if [ -f "$logfile" ]; then
+        mv "$logfile" "$results_folder/"
+    fi
+done
 )
 """)
     script.close()
@@ -340,6 +349,7 @@ def generate_script_kompost(folder_name, nthreads, logfile):
 results_folder={0:s}
 
 (
+set -e -o pipefail
 cd kompost
 
 mkdir -p $results_folder
@@ -374,6 +384,7 @@ def generate_script_hydro(folder_name, nthreads, debugFlag):
 results_folder={0:s}
 
 (
+set -e -o pipefail
 cd MUSIC
 
 rm -fr *.dat
@@ -389,15 +400,19 @@ export OMP_NUM_THREADS={0:d}
     if debugFlag:
         script.write("""
 # hydro evolution
-./MUSIChydro music_input_mode_2 2>&1 | tee run.log
-./sweeper.sh $results_folder
+hydro_status=0
+./MUSIChydro music_input_mode_2 2>&1 | tee run.log || hydro_status=$?
+./sweeper.sh "$results_folder"
+exit "$hydro_status"
 )
 """)
     else:
         script.write("""
 # hydro evolution
-./MUSIChydro music_input_mode_2 > run.log  2>run.err
-./sweeper.sh $results_folder
+hydro_status=0
+./MUSIChydro music_input_mode_2 > run.log 2>run.err || hydro_status=$?
+./sweeper.sh "$results_folder"
+exit "$hydro_status"
 )
 """)
 
@@ -413,6 +428,7 @@ def generate_script_photon(folder_name, nthreads, logfile):
 
     script.write("""#!/bin/bash
 (
+set -e -o pipefail
 cd photonEmission_hydroInterface
 
 """)
@@ -442,6 +458,7 @@ unalias ls 2>/dev/null
 SubEventId=$1
 
 (
+set -e -o pipefail
 cd UrQMDev_$SubEventId
 
 mkdir -p UrQMD_results
@@ -454,7 +471,9 @@ mkdir -p results
 rm -fr results/*
 mv ../hydro_event/surface.dat results/surface.dat
 mv ../hydro_event/music_input results/music_input
-mv ../hydro_event/spectators.dat results/spectators.dat 2>/dev/null
+if [ -f ../hydro_event/spectators.dat ]; then
+    mv ../hydro_event/spectators.dat results/spectators.dat
+fi
 
 """.format(nthreads))
     script.write("./iSS.e 2>&1 {0}\n".format(logfile))
@@ -479,6 +498,7 @@ unalias ls 2>/dev/null
 SubEventId=$1
 
 (
+set -e -o pipefail
 cd UrQMDev_$SubEventId
 
 mkdir -p UrQMD_results
@@ -500,7 +520,10 @@ do
     rm -fr results/*
     ln -s ../../hydro_event/${surfaceFile} results/surface.dat
     cp ../hydro_event/music_input results/music_input
-    cp ../hydro_event/spectators.dat results/spectators.dat 2>/dev/null
+    if [ -f ../hydro_event/spectators.dat ]; then
+        cp ../hydro_event/spectators.dat results/spectators.dat
+    fi
+    rm -f OSCAR.DAT particle_samples.bin
     if [ $SubEventId = "0" ] && [ $iev -eq "0" ]; then
     """)
     script.write("    ./iSS.e randomSeed=$RANDOMSEED 2>&1 {0}".format(logfile))
@@ -514,11 +537,14 @@ do
     if afterburner_type == "urqmd":
         script.write("""
     cd ../osc2u
+    rm -f fort.14
     ./osc2u.e < ../iSS/OSCAR.DAT > run.log
     mv fort.14 ../urqmd/OSCAR.input
     rm -fr ../iSS/OSCAR.DAT
     cd ../urqmd
+    rm -f particle_list.dat
     ./runqmd.sh > run.log
+    test -s particle_list.dat
 """)
         script.write("""
     mv particle_list.dat ../UrQMD_results/particle_list_${iev}.dat
@@ -526,12 +552,14 @@ do
     cd ..
     ../hadronic_afterburner_toolkit/convert_to_binary.e UrQMD_results/particle_list_${iev}.dat binary
     rm -fr UrQMD_results/particle_list_${iev}.dat
+    test -s UrQMD_results/particle_list_${iev}.bin
     cat UrQMD_results/particle_list_${iev}.bin >> UrQMD_results/particle_list.bin
     rm -fr UrQMD_results/particle_list_${iev}.bin
 done
 """)
     elif afterburner_type == "decay":
         script.write("""
+    test -s particle_samples.bin
     cat particle_samples.bin >> ../UrQMD_results/particle_list.bin
     rm -fr particle_samples.bin
     cd ..
@@ -540,6 +568,9 @@ done
     if HBT_flag:
         script.write("""
     cd hadronic_afterburner_toolkit
+    if [ -f ../../hadronic_afterburner_toolkit/rapidity_shift.dat ]; then
+        ln -sf ../../hadronic_afterburner_toolkit/rapidity_shift.dat rapidity_shift.dat
+    fi
     mkdir -p results
     cd results; rm -fr *
     ln -s ../../UrQMD_results/particle_list.bin particle_list.bin
@@ -570,6 +601,7 @@ def generate_script_analyze_spvn(folder_name, HBT_flag, logfile):
     script.write("""#!/bin/bash
 
 (
+set -e -o pipefail
     cd hadronic_afterburner_toolkit
 """)
     script.write(

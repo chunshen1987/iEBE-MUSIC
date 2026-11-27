@@ -1,0 +1,376 @@
+"""Workflow regressions using generated jobs and small stand-ins for the solvers."""
+
+from contextlib import contextmanager
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+import h5py
+import numpy as np
+
+import generate_jobs
+from Cluster_supports.OSG import generate_submission_script
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER = ROOT / "codes/hydro_plus_UrQMD_driver.py"
+FETCH_UTILITIES = [
+    ROOT / "utilities" / f"{model}_database" /
+    f"fetch_{model}_event_from_hdf5_database.py"
+    for model in ("IPGlasma", "3DMCGlauber")
+]
+with patch.object(sys, "path",
+                  [str(filename.parent) for filename in FETCH_UTILITIES]
+                  + sys.path):
+    spec = importlib.util.spec_from_file_location("hydro_driver", DRIVER)
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+
+
+@contextmanager
+def working_directory(folder):
+    original = Path.cwd()
+    os.chdir(folder)
+    try:
+        yield
+    finally:
+        os.chdir(original)
+
+
+class HydroWorkflowTests(TestCase):
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.job = Path(temporary.name)
+        self.event = self.job / "EVENT_RESULTS_0"
+        self.archive = self.event / "spvn_results_0.h5"
+        for filename in (DRIVER, *FETCH_UTILITIES):
+            shutil.copyfile(filename, self.job / filename.name)
+
+        for folder in ("MUSIC/initial", "3dMCGlauber", "kompost", "ipglasma",
+                       "photonEmission_hydroInterface",
+                       "hadronic_afterburner_toolkit", "UrQMDev_0/iSS",
+                       "UrQMDev_1/iSS"):
+            (self.job / folder).mkdir(parents=True)
+        self.write("kompost/setup.ini", "[KoMPoSTInputs]\ntIn = 0.1\n")
+        self.write("ipglasma/input", "seed -1\n")
+        for worker in range(2):
+            self.write(f"UrQMDev_{worker}/iSS/iSS_parameters.dat",
+                       "randomSeed = 10\n")
+        self.executable("MUSIC/MUSIChydro", """
+test -s initial/strings.dat || test -s initial/epsilon-u-Hydro.dat || exit 9
+printf 'surface' > surface.dat
+printf 'start time' > music_input
+printf 'grid' > evolution_all_xyeta.dat
+echo 'MUSIC run is Finished.'
+""")
+        self.executable("MUSIC/sweeper.sh", """
+mkdir "$1"
+mv run.log "$1"
+for file in *.dat music_input; do
+    if [ -f "$file" ]; then mv "$file" "$1"; fi
+done
+""")
+        for worker in range(2):
+            self.executable(f"UrQMDev_{worker}/iSS/iSS.e",
+                            f"printf '{worker}' > particle_samples.bin")
+        self.analysis()
+        generate_jobs.generate_script_hydro(str(self.job), 2, True)
+        generate_jobs.generate_script_afterburner(str(self.job), False,
+                                                   "decay", 1, "")
+        generate_jobs.generate_script_analyze_spvn(str(self.job), False, "")
+        generate_jobs.generate_script_photon(str(self.job), 2, "")
+        generate_jobs.generate_script_kompost(str(self.job), 2, "")
+        generate_jobs.generate_script_ipglasma(str(self.job), 2, 0, "")
+
+    def write(self, name, content):
+        filename = self.job / name
+        filename.parent.mkdir(parents=True, exist_ok=True)
+        filename.write_text(content)
+
+    def executable(self, name, body):
+        self.write(name, "#!/bin/bash\n" + body + "\n")
+        (self.job / name).chmod(0o755)
+
+    def analysis(self, extra_command="", status=0):
+        outputs = "\n".join(
+            f"printf '# units\\n1 2\\n' > results/{filename}"
+            for filename in driver.REQUIRED_ANALYSIS_FILES)
+        self.executable(
+            "hadronic_afterburner_toolkit/hadronic_afterburner_tools.e",
+            f'test "$(cat results/particle_list.bin)" = 0011 || exit 8\n'
+            f"{extra_command}\n{outputs}\nexit {status}")
+
+    def submit(self, initial_type="3DMCGlauber_dynamical", database="self",
+               photons=False, polarization=False, afterburner="decay"):
+        parameters = SimpleNamespace(
+            control_dict=dict(save_ipglasma_results=False,
+                              save_kompost_results=True,
+                              save_hydro_surfaces=True,
+                              save_UrQMD_files=True,
+                              compute_polarization=polarization,
+                              compute_photon_emission=photons),
+            kompost_dict={"KoMPoSTInputs": {"OutputFileTag": "custom_kompost"}},
+        )
+        generate_jobs.generate_full_job_script(
+            "local", str(self.job), str(database), initial_type, 1, 0, 2, 2,
+            parameters, afterburner)
+        return subprocess.run(["bash", "submit_job.script"], cwd=self.job,
+                              text=True, capture_output=True, check=False)
+
+    def assert_exit(self, result, status):
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
+    def glauber(self):
+        self.executable("3dMCGlauber/3dMCGlb.e", """
+printf '1 2\n' > strings_event_0.dat
+printf '3 4\n' > spectators_event_0.dat
+printf '5 6\n' > binaryCollisions_event_0.dat
+printf '0.25\n' > rapidity_shift.dat
+""")
+
+    def test_resume_reuses_archived_glauber_and_hydro(self):
+        checkpoint = self.job / "EVENT_RESULTS_0.tar.gz"
+        self.write("EVENT_RESULTS_0/strings_0.dat", "1 2\n")
+        self.write("EVENT_RESULTS_0/spectators_0.dat", "3 4\n")
+        self.write("EVENT_RESULTS_0/binaryCollisions_event_0.dat", "5 6\n")
+        self.write("EVENT_RESULTS_0/rapidity_shift.dat", "0.25\n")
+        self.write("EVENT_RESULTS_0/hydro_results_0/run.log",
+                   "MUSIC run is Finished.\n")
+        self.write("EVENT_RESULTS_0/hydro_results_0/surface.dat", "surface")
+        self.write("EVENT_RESULTS_0/hydro_results_0/music_input", "music input")
+        with working_directory(self.job), self.assertRaises(SystemExit) as exit:
+            driver.checkPoint(0, checkpoint.name, self.event.name)
+        self.assertEqual(exit.exception.code, 85)
+        shutil.rmtree(self.event)
+        self.executable("MUSIC/MUSIChydro", "exit 9")
+        self.executable("3dMCGlauber/3dMCGlb.e", "exit 9")
+        self.analysis('test "$(cat rapidity_shift.dat)" = 0.25 || exit 9')
+        for worker in range(2):
+            self.executable(
+                f"UrQMDev_{worker}/iSS/iSS.e",
+                f'test "$(cat results/spectators.dat)" = "3 4" || exit 9\n'
+                f"printf '{worker}' > particle_samples.bin")
+        self.assert_exit(self.submit(), 0)
+        self.assertFalse(checkpoint.exists())
+        self.assertEqual((self.job / "MUSIC/initial/strings.dat").read_text(),
+                         "1 2\n")
+        self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
+                         b"0011")
+        with h5py.File(self.archive) as output:
+            self.assertEqual(output["spvn_results_0/spectators_0.dat"][:].tolist(),
+                             [3, 4])
+
+    def test_generated_entry_stages_database_glauber_and_retries_bad_hydro(self):
+        database = self.job / "glauber fixtures.h5"
+        with h5py.File(database, "w") as source:
+            strings = source.create_dataset("strings_event_0.dat",
+                                            data=np.arange(21).reshape(1, 21))
+            strings.attrs["header"] = np.bytes_("# test")
+        self.write("EVENT_RESULTS_0/hydro_results_0/run.log", "\n")
+        self.assert_exit(self.submit(database=database), 0)
+        staged = np.loadtxt(self.job / "MUSIC/initial/strings.dat")
+        np.testing.assert_array_equal(staged, np.arange(21))
+
+    def test_replacing_incomplete_glauber_invalidates_downstream_results(self):
+        self.glauber()
+        self.write("hadronic_afterburner_toolkit/parameters.dat",
+                   "readRapidityShiftFromFile = 1\n")
+        self.write("EVENT_RESULTS_0/strings_0.dat", "old collision")
+        self.write("EVENT_RESULTS_0/spectators_0.dat", "old spectators")
+        self.write("EVENT_RESULTS_0/binaryCollisions_event_0.dat", "old binary")
+        self.write("EVENT_RESULTS_0/hydro_results_0/run.log",
+                   "MUSIC run is Finished.\n")
+        self.write("EVENT_RESULTS_0/hydro_results_0/surface.dat", "old surface")
+        self.write("EVENT_RESULTS_0/hydro_results_0/music_input", "old parameters")
+        self.write("EVENT_RESULTS_0/particle_list_0.bin", "old particle list")
+        self.write("EVENT_RESULTS_0/particle_list_0.bin.complete", "")
+        self.assert_exit(self.submit(), 0)
+        self.assertEqual(
+            (self.event / "hydro_results_0/surface.dat").read_text(), "surface")
+        self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
+                         b"0011")
+        self.assertEqual((self.event / "rapidity_shift.dat").read_text(),
+                         "0.25\n")
+
+    def test_kompost_custom_tag_and_failure_are_passed_through(self):
+        self.executable("ipglasma/ipglasma", "echo 1 > Tmunu-t0.1-0.dat")
+        filename = driver.kompost_output_name("custom_kompost")
+        self.executable("kompost/KoMPoST.exe", f"echo 42 > {filename}\nexit 9")
+        self.assert_exit(self.submit(initial_type="IPGlasma+KoMPoST"), 73)
+        self.assertFalse((self.event / "kompost_results_0").exists())
+        self.executable("kompost/KoMPoST.exe", f"echo 42 > {filename}")
+        self.assert_exit(self.submit(initial_type="IPGlasma+KoMPoST"), 0)
+        with h5py.File(self.archive) as output:
+            self.assertEqual(output[f"spvn_results_0/{filename}"][()], 42)
+
+    def test_failed_afterburner_cannot_publish_partial_samples(self):
+        self.glauber()
+        self.executable("UrQMDev_1/iSS/iSS.e", """
+if [ "$1" = randomSeed=11 ]; then exit 9; fi
+printf '1' > particle_samples.bin
+""")
+        self.assert_exit(self.submit(), 73)
+        self.assertFalse((self.event / "particle_list_0.bin").exists())
+        self.assertFalse(self.archive.exists())
+        self.executable("UrQMDev_1/iSS/iSS.e", "printf '1' > particle_samples.bin")
+        self.assert_exit(self.submit(), 0)
+        self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
+                         b"0011")
+
+    def test_urqmd_failure_does_not_accept_particle_file_from_failed_run(self):
+        self.glauber()
+        generate_jobs.generate_script_afterburner(str(self.job), False,
+                                                   "urqmd", 1, "")
+        self.executable("hadronic_afterburner_toolkit/convert_to_binary.e",
+                        'cp "$1" "${1%.dat}.bin"')
+        for worker in range(2):
+            self.executable(f"UrQMDev_{worker}/iSS/iSS.e",
+                            f"printf '{worker}' > OSCAR.DAT")
+            self.executable(f"UrQMDev_{worker}/osc2u/osc2u.e", "cat > fort.14")
+            self.executable(f"UrQMDev_{worker}/urqmd/runqmd.sh",
+                            "cp OSCAR.input particle_list.dat")
+        script = "UrQMDev_1/urqmd/runqmd.sh"
+        self.executable(script, "cp OSCAR.input particle_list.dat\nexit 9")
+        self.assert_exit(self.submit(afterburner="urqmd"), 73)
+        self.assertFalse((self.event / "particle_list_0.bin").exists())
+        self.executable(script, "cp OSCAR.input particle_list.dat")
+        self.assert_exit(self.submit(afterburner="urqmd"), 0)
+        self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
+                         b"0011")
+
+    def test_photon_and_analysis_failures_do_not_publish_results(self):
+        self.glauber()
+        executable = "photonEmission_hydroInterface/hydro_photonEmission.e"
+        self.executable(executable, "echo 1 > results/test_Spvn.dat\nexit 9")
+        self.assert_exit(self.submit(photons=True), 73)
+        self.assertFalse((self.event / "photon_results_0").exists())
+        self.executable(executable, "echo 1 > results/test_Spvn.dat")
+        self.analysis(status=9)
+        self.assert_exit(self.submit(photons=True), 73)
+        self.assertFalse((self.event / "spvn_results_0").exists())
+        self.executable(executable, "exit 9")
+        self.analysis()
+        self.assert_exit(self.submit(photons=True), 0)
+        with h5py.File(self.archive) as output:
+            self.assertEqual(output["spvn_results_0/test_Spvn.dat"][()], 1)
+
+    def test_raw_analysis_is_packaged_without_rerunning_stages(self):
+        raw = "EVENT_RESULTS_0/spvn_results_0"
+        for name in driver.REQUIRED_ANALYSIS_FILES:
+            self.write(f"{raw}/{name}", "1 2\n")
+        self.write(self.archive.relative_to(self.job), "interrupted HDF5")
+        self.assert_exit(self.submit(), 0)
+        self.assertFalse((self.job / raw).exists())
+        with h5py.File(self.archive) as output:
+            self.assertEqual(set(output["spvn_results_0"]),
+                             set(driver.REQUIRED_ANALYSIS_FILES))
+
+    def test_packaging_failure_keeps_raw_outputs_for_retry(self):
+        raw = "EVENT_RESULTS_0/spvn_results_0"
+        for name in driver.REQUIRED_ANALYSIS_FILES:
+            self.write(f"{raw}/{name}", "1 2\n")
+        aux = "EVENT_RESULTS_0/hydro_results_0/global_conservation_laws.dat"
+        self.write(aux, "bad numeric data")
+        self.assert_exit(self.submit(), 73)
+        self.assertTrue((self.job / aux).is_file())
+        self.assertTrue((self.job / raw).is_dir())
+        self.assertFalse(self.archive.exists())
+        self.assertFalse(self.archive.with_suffix(".h5.tmp").exists())
+        self.write(aux, "3 4\n")
+        self.assert_exit(self.submit(), 0)
+        with h5py.File(self.archive) as output:
+            self.assertIn(Path(aux).name, output["spvn_results_0"])
+
+    def test_missing_surface_fails_event_without_traceback(self):
+        self.glauber()
+        self.executable("MUSIC/MUSIChydro", """
+printf 'start time' > music_input
+echo 'MUSIC run is Finished.'
+""")
+        result = self.submit()
+        self.assert_exit(result, 73)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_debug_hydro_preserves_executable_failure_through_tee(self):
+        self.glauber()
+        hydro = self.job / "MUSIC/MUSIChydro"
+        with hydro.open("a") as script:
+            script.write("exit 9\n")
+        self.assert_exit(self.submit(), 73)
+        self.assertFalse((self.event / "hydro_results_0").exists())
+        self.assertFalse(self.archive.exists())
+
+    def test_polarization_failure_leaves_no_cached_spin_results(self):
+        self.glauber()
+        spin = "UrQMDev_2/iSS/iSS.e"
+        generate_jobs.generate_script_spinPol(str(self.job), 2, "")
+        self.executable(spin, "echo 1 > results/Smu_y_test.dat\nexit 9")
+        self.assert_exit(self.submit(polarization=True), 73)
+        self.assertFalse((self.event / "spin_results_0").exists())
+        self.executable(spin, "echo 1 > results/Smu_y_test.dat")
+        self.assert_exit(self.submit(polarization=True), 0)
+        with h5py.File(self.archive) as output:
+            self.assertEqual(output["spvn_results_0/Smu_y_test.dat"][()], 1)
+
+    def test_hbt_workers_use_the_event_rapidity_shift(self):
+        self.glauber()
+        generate_jobs.generate_script_afterburner(str(self.job), True,
+                                                   "decay", 1, "")
+        generate_jobs.generate_script_analyze_spvn(str(self.job), True, "")
+        for worker in range(2):
+            self.executable(
+                f"UrQMDev_{worker}/hadronic_afterburner_toolkit/"
+                "hadronic_afterburner_tools.e", """
+test "$(cat rapidity_shift.dat)" = 0.25 || exit 9
+echo 1 > results/HBT_test.dat
+""")
+        self.write("hadronic_afterburner_toolkit/"
+                   "average_event_HBT_correlation_function.py", """
+from pathlib import Path
+for worker in range(2):
+    assert Path(f"../UrQMDev_{worker}/UrQMD_results/HBT_test.dat").is_file()
+Path("results/HBT_test.dat").write_text("1 2")
+""")
+        self.assert_exit(self.submit(), 0)
+        with h5py.File(self.archive) as output:
+            self.assertIn("HBT_test.dat", output["spvn_results_0"])
+
+    def test_legacy_checkpoint_ignores_input_links(self):
+        name = "EVENT_RESULTS_0/photon_results_0/evolution_all_xyeta.dat"
+        self.write("EVENT_RESULTS_0/photon_results_0/test_Spvn.dat", "1\n")
+        (self.job / name).symlink_to("/old-worker/evolution_all_xyeta.dat")
+        checkpoint = self.job / "EVENT_RESULTS_0.tar.gz"
+        with tarfile.open(checkpoint, "w:gz") as archive:
+            archive.add(self.event, arcname=self.event.name)
+        shutil.rmtree(self.event)
+        with working_directory(self.job):
+            driver.restore_checkpoint(checkpoint, self.event.name, "0")
+        self.assertFalse((self.job / name).is_symlink())
+        self.assertTrue((self.job /
+                         "EVENT_RESULTS_0/photon_results_0/test_Spvn.dat").is_file())
+
+    def test_osg_wrapper_places_flat_checkpoint_before_entering_job(self):
+        self.write("EVENT_RESULTS_3.tar.gz", "checkpoint fixture")
+        self.write("playground/event_0/submit_job.script",
+                   'test -f EVENT_RESULTS_3.tar.gz || exit 9\nexit 85\n')
+        with working_directory(self.job):
+            generate_submission_script.write_job_running_script(
+                {"bayesFlag": False})
+        wrapper = self.job / "run_singularity.sh"
+        wrapper.write_text(wrapper.read_text().replace(
+            "/opt/iEBE-MUSIC/generate_jobs.py", "true"))
+        result = subprocess.run(
+            ["bash", str(wrapper), "params.py", "3", "1", "2", "17"],
+            cwd=self.job, text=True, capture_output=True, check=False)
+        self.assert_exit(result, 85)
+        self.assertFalse((self.job / "EVENT_RESULTS_3.tar.gz").exists())

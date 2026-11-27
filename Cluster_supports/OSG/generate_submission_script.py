@@ -91,6 +91,7 @@ queue {2:d}""".format(para_dict_["n_threads"], para_dict_["memory_per_job"],
 def write_job_running_script(para_dict_):
     script = open("run_singularity.sh", "w")
     script.write("""#!/usr/bin/env bash
+set -e
 
 parafile=$1
 processId=$2
@@ -120,13 +121,12 @@ printf "Job running as user: `/usr/bin/id`\\n"
 """)
 
     script.write("""
-cd playground/event_0
-mv EVENT_RESULTS_${processId}.tar.gz playground/event_0
-bash submit_job.script
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
+checkpoint="EVENT_RESULTS_${processId}.tar.gz"
+if [ -f "$checkpoint" ]; then
+    mv -- "$checkpoint" playground/event_0/
 fi
+cd playground/event_0
+exec bash submit_job.script
 """)
     script.close()
 
