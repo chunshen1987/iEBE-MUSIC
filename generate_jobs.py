@@ -853,6 +853,23 @@ def campaign_is_complete(destination, n_jobs, n_urqmd):
 
 def main():
     """This is the main funciton"""
+    package_root = Path(__file__).resolve().parent
+    commit = "unavailable"
+    if (package_root / ".git").exists():
+        try:
+            commit = subprocess.check_output(
+                ["git", "-C", str(package_root), "rev-parse", "--short", "HEAD"],
+                stderr=subprocess.DEVNULL, text=True).strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    print(fr"""            \   |   /
+              \ | /
+    ----------> * <----------   ⚛️  iEBE-MUSIC 🎵
+              / | \             Git commit {commit}
+            /   |   \
+""",
+          flush=True)
+
     parser = argparse.ArgumentParser(
         description='\U0000269B Welcome to iEBE-MUSIC package',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -948,7 +965,7 @@ def main():
     if n_threads != args.n_threads:
         print(f"Increasing thread count to {n_threads} to match UrQMD workers")
     args.cluster_name = cluster_name
-    code_package_path = path.dirname(path.abspath(__file__))
+    code_package_path = str(package_root)
     seed = args.random_seed
     if cluster_name == "osg":
         seed = max(seed, 0) + args.job_process_id

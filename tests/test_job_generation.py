@@ -109,6 +109,8 @@ class JobGenerationTests(TestCase):
         result = self.generate("-n", "2", "-n_hydro", "2", "-id", "5", "-b",
                                bayes, "-seed", "0")
         self.assert_exit(result, 0)
+        self.assertIn("----------> * <----------   ⚛️  iEBE-MUSIC 🎵", result.stdout)
+        self.assertIn("Git commit unavailable", result.stdout)
         self.assertIn(f"Staging input parameter files for {self.work}...",
                       result.stdout)
         self.assertNotIn(".job folder-", result.stdout)
