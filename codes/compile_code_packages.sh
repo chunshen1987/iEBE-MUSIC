@@ -116,11 +116,12 @@ if [ $status -ne 0 ]; then
     exit $status
 fi
 
-# iSS fetches and builds the UrQMD sources during configuration.
-echo -e "${Green}compile iSS with UrQMD ... ${NC}"
+# iSS resolves the UrQMD and SMASH dependencies during configuration.
+echo -e "${Green}compile iSS with UrQMD and SMASH ... ${NC}"
 (
     set -e
-    iss_cmake_options=(-Dlink_with_lib=OFF -DISS_ENABLE_URQMD=ON)
+    iss_cmake_options=(-Dlink_with_lib=OFF -DISS_ENABLE_URQMD=ON
+                       -DISS_ENABLE_SMASH=ON)
     if [ -n "${ISS_URQMD_SOURCE_DIR:-}" ]; then
         urqmd_source_dir=$(cd "$ISS_URQMD_SOURCE_DIR" && pwd)
         iss_cmake_options+=("-DISS_URQMD_SOURCE_DIR=${urqmd_source_dir}")

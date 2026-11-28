@@ -6,8 +6,6 @@ MAINTAINER Chun Shen <chunshen@wayne.edu>
 
 RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true && \
     apt-get update && apt-get install -y --no-install-recommends \
-        cmake \
-        cmake-data \
         curl \
         g++ \
         gcc \
@@ -36,7 +34,7 @@ RUN nvcc --version
 
 # Install pre-reqs python packages
 RUN python3 -m pip install --upgrade pip && \
-    python3 -m pip install numpy h5py scipy
+    python3 -m pip install cmake==3.31.6 numpy h5py scipy
 
 ENV HOME /opt/
 

@@ -3,8 +3,7 @@ FROM opensciencegrid/software-base:23-el9-release
 MAINTAINER Chun Shen <chunshen@wayne.edu>
 
 RUN yum -y install \
-        cmake \
-        cmake3 \
+        /usr/bin/curl \
         git \
         eigen3-devel \
         gcc \
@@ -28,7 +27,7 @@ RUN yum -y install \
 
 # Install pre-reqs python packages
 RUN python3 -m pip install --upgrade pip && \
-    python3 -m pip install numpy h5py scipy
+    python3 -m pip install cmake==3.31.6 numpy h5py scipy
 
 ENV HOME /opt/
 

@@ -5,8 +5,9 @@ Prerequisites:
 
 The iEBE-MUSIC framework requires the following libraries to be pre-installed,
 
-- CMake
+- CMake 3.28 or newer and a C++17 compiler for iSS's SMASH build
 - GNU Fortran and ``patch`` for iSS's UrQMD build
+- Git, curl, and GNU Make to build the transport dependencies automatically
 - GSL
 - h5py
 - FFTW
@@ -25,3 +26,8 @@ All the code packages can be downloaded from online git repositories.
 iSS fetches the UrQMD source during CMake configuration and links it into
 the sampler. For an offline build, set ``ISS_URQMD_SOURCE_DIR`` to an existing
 UrQMD 3.4 ``urqmd/src`` directory before running ``compile_code_packages.sh``.
+
+iSS also enables the SMASH 3.4.2 backend by default in this build. CMake can
+reuse compatible SMASH and PYTHIA 8.316 installations found through
+``CMAKE_PREFIX_PATH`` or build the dependencies during configuration. Keep
+the SMASH libraries and PYTHIA XML data available at their build-time paths.

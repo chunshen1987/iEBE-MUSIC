@@ -538,6 +538,9 @@ iss_dict = {
     'urqmd_duration': 8000,  # cascade duration in fm/c
     'urqmd_max_step': 8000,  # maximum cascade timestep in fm/c
     'urqmd_seed': -1,  # inherit the resolved iSS seed
+    'run_smash_in_memory': 0,  # run the SMASH cascade linked into iSS
+    'smash_end_time': 8000,  # absolute cascade end time in fm/c
+    'smash_seed': -1,  # inherit the resolved iSS seed
     'use_OSCAR_format': 0,  # output results in OSCAR format
     'use_OSCAR2013': 0,  # use OSCAR 2013 when OSCAR output is enabled
     'use_gzip_format': 0,  # output results in gzip format
