@@ -101,7 +101,8 @@ done
         self.write(name, "#!/bin/bash\n" + body + "\n")
         (self.job / name).chmod(0o755)
 
-    def analysis(self, extra_command="", status=0, *, gzip_output=False):
+    def analysis(self, extra_command="", status=0, *, gzip_output=False,
+                 expected="01"):
         outputs = "\n".join(
             f"printf '# units\\n1 2\\n' > results/{filename}"
             for filename in driver.REQUIRED_ANALYSIS_FILES)
@@ -109,7 +110,7 @@ done
                         else "cat results/particle_list.bin")
         self.executable(
             "hadronic_afterburner_toolkit/hadronic_afterburner_tools.e",
-            f'test "$({read_samples})" = 0011 || exit 8\n'
+            f'test "$({read_samples})" = {expected} || exit 8\n'
             f"{extra_command}\n{outputs}\nexit {status}")
 
     def submit(self, initial_type="3DMCGlauber_dynamical", database="self",
@@ -166,7 +167,7 @@ printf '0.25\n' > rapidity_shift.dat
         self.assertEqual((self.job / "MUSIC/initial/strings.dat").read_text(),
                          "1 2\n")
         self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
-                         b"0011")
+                         b"01")
         with h5py.File(self.archive) as output:
             self.assertEqual(output["spvn_results_0/spectators_0.dat"][:].tolist(),
                              [3, 4])
@@ -204,7 +205,7 @@ printf '0.25\n' > rapidity_shift.dat
         self.assertEqual(
             (self.event / "hydro_results_0/surface.dat").read_text(), "surface")
         self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
-                         b"0011")
+                         b"01")
         self.assertEqual((self.event / "rapidity_shift.dat").read_text(),
                          "0.25\n")
 
@@ -221,6 +222,8 @@ printf '0.25\n' > rapidity_shift.dat
 
     def test_failed_afterburner_cannot_publish_partial_samples(self):
         self.glauber()
+        generate_jobs.generate_script_afterburner(str(self.job), False, 2, "")
+        self.analysis(expected="0011")
         self.executable("UrQMDev_1/iSS/iSS.e", """
 if [ "$1" = randomSeed=11 ]; then exit 9; fi
 printf '1' > particle_samples.bin
@@ -246,7 +249,7 @@ printf '1' > particle_samples.bin
         self.executable(script, "printf '1' > particle_samples.bin")
         self.assert_exit(self.submit(afterburner="urqmd"), 73)
         self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
-                         b"0011")
+                         b"01")
         self.analysis()
         self.executable(script, "exit 9")
         result = self.submit(afterburner="urqmd")
@@ -345,18 +348,23 @@ echo 'MUSIC run is Finished.'
     def test_gzip_sampling_and_hbt_workers_use_the_event_rapidity_shift(self):
         self.glauber()
         self.write("hadronic_afterburner_toolkit/parameters.dat", "read_in_mode = 10\n")
-        self.analysis(gzip_output=True)
-        generate_jobs.generate_script_afterburner(str(self.job), True, 1, "",
+        self.analysis(gzip_output=True, expected="10111011")
+        generate_jobs.generate_script_afterburner(str(self.job), True, 2, "",
                                                   gzip_output=True)
         generate_jobs.generate_script_analyze_spvn(str(self.job), True, "")
         for worker in range(2):
-            self.executable(f"UrQMDev_{worker}/iSS/iSS.e",
-                            f"printf '{worker}' | gzip -c > particle_samples.gz")
+            self.executable(f"UrQMDev_{worker}/iSS/iSS.e", """
+printf '%s' "${1#randomSeed=}" | gzip -c > particle_samples.gz
+if [ "$1" = randomSeed=10 ]; then
+    ln particle_samples.gz first_sample.gz
+fi
+""")
             self.executable(
                 f"UrQMDev_{worker}/hadronic_afterburner_toolkit/"
-                "hadronic_afterburner_tools.e", f"""
+                "hadronic_afterburner_tools.e", """
 test "$(cat rapidity_shift.dat)" = 0.25 || exit 9
-test "$(gzip -cd results/particle_samples.gz)" = {worker}{worker} || exit 9
+test results/particle_samples.gz -ef ../iSS/first_sample.gz || exit 9
+test "$(gzip -cd results/particle_samples.gz)" = 1011 || exit 9
 echo 1 > results/HBT_test.dat
 """)
         self.write("hadronic_afterburner_toolkit/"
@@ -368,7 +376,7 @@ Path("results/HBT_test.dat").write_text("1 2")
 """)
         self.assert_exit(self.submit(), 0)
         self.assertEqual(gzip.decompress((self.event / "particle_list_0.gz").read_bytes()),
-                         b"0011")
+                         b"10111011")
         with h5py.File(self.archive) as output:
             self.assertIn("HBT_test.dat", output["spvn_results_0"])
 

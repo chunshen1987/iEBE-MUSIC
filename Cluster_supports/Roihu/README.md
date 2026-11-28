@@ -168,6 +168,6 @@ A design point collected this way counts as finished: its job no longer runs its
 
 - `$TMPDIR` holds 20 GiB per job on `small` and `longrun`, and 600 GiB per node on `medium`. Saving hydro surfaces or UrQMD files (`control_dict`) for many events can exceed it.
 - If a job reaches its time limit, the events running in its `$TMPDIR` are lost; resubmit the task (section 3) or the campaign job (section 5).
-- `-n_th` also sets the number of UrQMD runs per event, and with it the number of sampled hadrons: each run samples `afterburner_nIter + 1` times `number_of_particles_needed/10` hadrons (`control_dict` and `iss_dict`). With `-n_th 1`, raise `afterburner_nIter` to keep the statistics of a run with more threads.
+- `-n_th` also sets the number of afterburner workers per event. Each worker invokes iSS `afterburner_nIter` times. When adaptive sampling is enabled, each invocation targets `number_of_particles_needed/10` hadrons (`control_dict` and `iss_dict`). With `-n_th 1`, raise `afterburner_nIter` to match the number of iSS invocations of a run with more threads.
 - `/scratch` is cleaned of files not used for 90–180 days; copy the results elsewhere in time.
 - CSC documentation: [Roihu](https://docs.csc.fi/computing/systems-roihu/), [batch job partitions](https://docs.csc.fi/computing/running/batch-job-partitions/), [Apptainer containers](https://docs.csc.fi/computing/containers/overview/), [HyperQueue](https://docs.csc.fi/apps/hyperqueue/), [billing](https://docs.csc.fi/computing/hpc-billing/).

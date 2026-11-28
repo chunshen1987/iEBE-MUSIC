@@ -481,9 +481,8 @@ surfaceFile=`ls hydro_event | grep "surface"`
     samples = "particle_samples.gz" if gzip_output else "particle_samples.bin"
     particles = "particle_samples.gz" if gzip_output else "particle_list.bin"
     script.write(f"samples={samples}\nparticles={particles}\n")
-    script.write(f"for iev in {{0..{nIter}}}\n")
+    script.write(f"for ((iev = 0; iev < {nIter}; ++iev)); do\n")
     script.write("""
-do
     export OMP_NUM_THREADS=1
     cd iSS
     RANDOMSEED=`cat iSS_parameters.dat | grep "randomSeed" | cut -f 3 -d " "`
@@ -510,8 +509,12 @@ do
 
     script.write("""
     test -s "$samples"
-    cat "$samples" >> "../UrQMD_results/$particles"
-    rm -f "$samples"
+    if [ "$iev" -eq 0 ]; then
+        mv "$samples" "../UrQMD_results/$particles"
+    else
+        cat "$samples" >> "../UrQMD_results/$particles"
+        rm -f "$samples"
+    fi
     cd ..
 done
 """)

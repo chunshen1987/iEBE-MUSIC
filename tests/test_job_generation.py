@@ -214,6 +214,15 @@ class JobGenerationTests(TestCase):
                 with self.subTest(container=container, args=args):
                     self.assert_exit(self.generate(*args, container=container), 2)
                     self.assertFalse(self.work.exists())
+        with self.parameters.open("a") as config:
+            config.write("control_dict['afterburner_nIter'] = 0\n")
+        for container in (False, True):
+            with self.subTest(container=container):
+                result = self.generate(container=container)
+                self.assert_exit(result, 2)
+                self.assertIn("afterburner_nIter must be a positive integer",
+                              result.stderr)
+                self.assertFalse(self.work.exists())
 
     def test_smooth_initial_conditions_validate_requested_range_and_pairs(self):
         self.parameters.write_text(

@@ -38,6 +38,9 @@ worker runs hadronic transport inside iSS with ``afterburner_type = 1`` and
 ``run_urqmd_in_memory = 1`` in its sampler input. With ``'decay'``, iSS performs
 resonance decays with both settings set to ``0``.
 
+Set ``control_dict['afterburner_nIter']`` to the number of iSS invocations
+per worker. The default of ``1`` runs iSS once per worker.
+
 By default, ``iss_dict`` enables ``use_binary_format`` and the analysis toolkit
 uses ``read_in_mode = 9``. To use gzip output, set ``use_gzip_format = 1`` and
 ``use_binary_format = 0`` in ``iss_dict``. The toolkit then uses

@@ -24,8 +24,8 @@ def validate_run_parameters(parameters):
             or afterburner.lower() not in ("urqmd", "decay")):
         raise ValueError(f"Unknown afterburner type: {afterburner}")
     iterations = control["afterburner_nIter"]
-    if type(iterations) is not int or iterations < 0:
-        raise ValueError("afterburner_nIter must be a nonnegative integer")
+    if type(iterations) is not int or iterations < 1:
+        raise ValueError("afterburner_nIter must be a positive integer")
 
 
 def load_parameter_master(package_root):
