@@ -104,6 +104,7 @@ for icen in range(len(centrality_cut_list) - 1):
             shutil.move(path.join(hydro_folder, hydro_event_name),
                         hydro_directory_path)
         if urqmd_flag:
-            urqmd_event_name = "particle_list_{}.bin".format(event_id)
-            shutil.move(path.join(urqmd_folder, urqmd_event_name),
-                        urqmd_directory_path)
+            particles = path.join(urqmd_folder, f"particle_list_{event_id}.bin")
+            if not path.isfile(particles):
+                particles = path.join(urqmd_folder, f"particle_list_{event_id}.gz")
+            shutil.move(particles, urqmd_directory_path)

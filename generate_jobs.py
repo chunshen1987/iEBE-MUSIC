@@ -458,7 +458,7 @@ rm -fr ../hydro_event
 
 
 def generate_script_afterburner(folder_name, HBT_flag, nIter: int,
-                                logfile: str):
+                                logfile: str, *, gzip_output=False):
     """Run iSS sampling and its configured afterburner in each worker."""
     working_folder = folder_name
 
@@ -478,6 +478,9 @@ rm -fr UrQMD_results/*
 
 surfaceFile=`ls hydro_event | grep "surface"`
 """)
+    samples = "particle_samples.gz" if gzip_output else "particle_samples.bin"
+    particles = "particle_samples.gz" if gzip_output else "particle_list.bin"
+    script.write(f"samples={samples}\nparticles={particles}\n")
     script.write(f"for iev in {{0..{nIter}}}\n")
     script.write("""
 do
@@ -494,7 +497,7 @@ do
     if [ -f ../hydro_event/spectators.dat ]; then
         cp ../hydro_event/spectators.dat results/spectators.dat
     fi
-    rm -f particle_samples.bin
+    rm -f "$samples"
     if [ $SubEventId = "0" ] && [ $iev -eq "0" ]; then
     """)
     script.write("    ./iSS.e randomSeed=$RANDOMSEED 2>&1 {0}".format(logfile))
@@ -506,9 +509,9 @@ do
     script.write(f"echo nIter: $iev 2>&1 {logfile}")
 
     script.write("""
-    test -s particle_samples.bin
-    cat particle_samples.bin >> ../UrQMD_results/particle_list.bin
-    rm -fr particle_samples.bin
+    test -s "$samples"
+    cat "$samples" >> "../UrQMD_results/$particles"
+    rm -f "$samples"
     cd ..
 done
 """)
@@ -520,7 +523,7 @@ done
     fi
     mkdir -p results
     cd results; rm -fr *
-    ln -s ../../UrQMD_results/particle_list.bin particle_list.bin
+    ln -s "../../UrQMD_results/$particles" "$particles"
     cd ..
 """)
         script.write('    if [ $SubEventId = "0" ]; then\n')
@@ -699,8 +702,9 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
     if para_dict.control_dict['compute_polarization']:
         generate_script_spinPol(event_folder, n_threads, logfile)
 
-    generate_script_afterburner(event_folder, HBT_flag, afterburner_nIter,
-                                logfile)
+    generate_script_afterburner(
+        event_folder, HBT_flag, afterburner_nIter, logfile,
+        gzip_output=para_dict.iss_dict["use_gzip_format"] != 0)
 
     generate_script_analyze_spvn(event_folder, HBT_flag, logfile)
 

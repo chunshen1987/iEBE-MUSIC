@@ -34,10 +34,15 @@ at the framework level. Users can set :code:`n_urqmd` = :code:`n_th` to use
 all the available resource available after hydrodynamic simualtions.
 
 With the default ``control_dict['afterburner_type'] = 'UrQMD'``, each sampler
-worker runs hadronic transport inside iSS. With ``'decay'``, iSS performs
-resonance decays. Both workflows use the iSS binary particle format and
-the analysis toolkit's ``read_in_mode = 9``. Regenerate job folders to use
-the updated workflow.
+worker runs hadronic transport inside iSS with ``afterburner_type = 1`` and
+``run_urqmd_in_memory = 1`` in its sampler input. With ``'decay'``, iSS performs
+resonance decays with both settings set to ``0``.
+
+By default, ``iss_dict`` enables ``use_binary_format`` and the analysis toolkit
+uses ``read_in_mode = 9``. To use gzip output, set ``use_gzip_format = 1`` and
+``use_binary_format = 0`` in ``iss_dict``. The toolkit then uses
+``read_in_mode = 10``. Job generation requires exactly one of these formats
+and reports conflicting flags before publishing any jobs.
 
 After setting up jobs, one can use the script :code:`submit_all_jobs.sh` to
 submit all the jobs to cluster. On NERSC, the job submission script will be

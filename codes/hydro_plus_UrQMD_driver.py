@@ -81,26 +81,31 @@ def mapEventIdToCentrality(event_id):
     return (centrality)
 
 
+def remove_particle_samples(final_results_folder, event_id):
+    for suffix in (".bin", ".gz"):
+        samples = Path(final_results_folder, f"particle_list_{event_id}{suffix}")
+        samples.with_suffix(f"{suffix}.complete").unlink(missing_ok=True)
+        samples.unlink(missing_ok=True)
+
+
 def discard_hydro_dependents(final_results_folder, event_id):
     """Remove results tied to hydro before replacing that event's hydro."""
     for stage in ("photon", "spin", "spvn"):
         shutil.rmtree(path.join(final_results_folder,
                                 f"{stage}_results_{event_id}"),
                       ignore_errors=True)
-    particle_list = Path(final_results_folder, f"particle_list_{event_id}.bin")
-    particle_list.with_suffix(".bin.complete").unlink(missing_ok=True)
-    particle_list.unlink(missing_ok=True)
+    remove_particle_samples(final_results_folder, event_id)
 
 
-def requires_event_rapidity_shift():
+def toolkit_parameter(parameter):
     settings = Path("hadronic_afterburner_toolkit", "parameters.dat")
     if settings.is_file():
         with settings.open() as parameters:
             for line in parameters:
                 name, _, value = line.split("#", 1)[0].partition("=")
-                if name.strip().lower() == "readrapidityshiftfromfile":
-                    return float(value) == 1
-    return False
+                if name.strip().lower() == parameter.lower():
+                    return float(value)
+    return None
 
 
 def stage_local_glauber_event(database, initial_type, iev, event_id, seed_add,
@@ -120,7 +125,8 @@ def stage_local_glauber_event(database, initial_type, iev, event_id, seed_add,
             results / f"binaryCollisions_event_{event_id}.dat"),
     }
     shift_file = results / "rapidity_shift.dat"
-    shift_required = dynamical and requires_event_rapidity_shift()
+    shift_required = (dynamical
+                      and toolkit_parameter("readRapidityShiftFromFile") == 1)
     diagnostics = ("ed_etas_*.dat", "nB_etas_*.dat", "ecc_ed*.dat")
     if (not nonempty_file(initial_file)
             or not all(filename.is_file() for filename in archived.values())
@@ -402,9 +408,10 @@ def run_urqmd_event(event_id):
 
 
 def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
-                    startTime, checkPointFileName):
-    """Publish the combined iSS binary records after all workers succeed."""
-    results = Path(final_results_folder, f"particle_list_{event_id}.bin")
+                    startTime, checkPointFileName, particle_input):
+    """Publish the combined iSS samples after all workers succeed."""
+    suffix = Path(particle_input).suffix
+    results = Path(final_results_folder, f"particle_list_{event_id}{suffix}")
     if para_dict["compute_polarization"]:
         spin_results = Path(final_results_folder, f"spin_results_{event_id}")
         if not ((spin_results / STAGE_COMPLETE).is_file()
@@ -423,20 +430,20 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
             if para_dict["check_point_flag"]:
                 checkPoint(startTime, checkPointFileName, final_results_folder)
 
-    complete = results.with_suffix(".bin.complete")
+    complete = results.with_suffix(f"{suffix}.complete")
     # Older campaigns used an empty marker for the legacy UrQMD binary.
-    sample_format = f"iSS binary mode 9 ({para_dict['afterburner_type']})\n"
+    sample_format = "gzip mode 10" if suffix == ".gz" else "binary mode 9"
+    marker = f"iSS {sample_format} ({para_dict['afterburner_type']})\n"
     if (complete.is_file() and nonempty_file(results)
-            and complete.read_text() == sample_format):
+            and complete.read_text() == marker):
         print(f"Reusing afterburner results in {results}", flush=True)
         return True, str(results)
-    complete.unlink(missing_ok=True)
-    results.unlink(missing_ok=True)
+    remove_particle_samples(final_results_folder, event_id)
 
     print(f"[{time.asctime()}] Running iSS with {para_dict['afterburner_type']} ...",
           flush=True)
     worker_files = [
-        Path(f"UrQMDev_{iev}", "UrQMD_results", "particle_list.bin")
+        Path(f"UrQMDev_{iev}", "UrQMD_results", particle_input)
         for iev in range(n_urqmd)
     ]
     for filename in worker_files:
@@ -451,14 +458,14 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
                   flush=True)
             return False, str(results)
 
-    temporary = results.with_suffix(".bin.tmp")
+    temporary = results.with_suffix(f"{suffix}.tmp")
     try:
         with temporary.open("wb") as combined:
             for filename in worker_files:
                 with filename.open("rb") as sample:
                     shutil.copyfileobj(sample, combined)
         replace(temporary, results)
-        complete.write_text(sample_format)
+        complete.write_text(marker)
     except OSError as error:
         print(f"Could not combine afterburner results: {error}", flush=True)
         return False, str(results)
@@ -470,13 +477,13 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
 
 
 def run_spvn_analysis(urqmd_file_path, n_threads, final_results_folder,
-                      event_id):
+                      event_id, particle_input):
     """Run the analysis and publish its directory only on success."""
     results = Path(final_results_folder, f"spvn_results_{event_id}")
     spvn_folder = Path("hadronic_afterburner_toolkit", "results")
     shutil.rmtree(spvn_folder, ignore_errors=True)
     spvn_folder.mkdir()
-    particle_link = spvn_folder / "particle_list.bin"
+    particle_link = spvn_folder / particle_input
     stage_input_link(urqmd_file_path, particle_link)
 
     print(f"\U0001F3CD  [{time.asctime()}] Running spvn analysis ...", flush=True)
@@ -667,10 +674,7 @@ def remove_unwanted_outputs(final_results_folder, event_id, para_dict):
         shutil.rmtree(spinfolder, ignore_errors=True)
 
     if not para_dict["save_urqmd"]:
-        particle_list = Path(final_results_folder,
-                             f"particle_list_{event_id}.bin")
-        particle_list.with_suffix(".bin.complete").unlink(missing_ok=True)
-        particle_list.unlink(missing_ok=True)
+        remove_particle_samples(final_results_folder, event_id)
 
     if para_dict["compute_photons"]:
         photonfolder = path.join(final_results_folder,
@@ -710,6 +714,8 @@ def main(para_dict_):
     initial_type = para_dict_['initial_type']
     num_threads = para_dict_['num_threads']
     n_urqmd = para_dict_['n_urqmd']
+    read_mode = toolkit_parameter("read_in_mode")
+    particle_input = "particle_samples.gz" if read_mode == 10 else "particle_list.bin"
     curr_time = time.asctime()
     print("\U0001F3CE  [{}] Number of threads: {}".format(
         curr_time, num_threads),
@@ -822,7 +828,7 @@ def main(para_dict_):
         # Each worker runs iSS sampling and the configured afterburner.
         urqmd_success, urqmd_file_path = run_urqmd_shell(
             n_urqmd, final_results_folder, event_id, para_dict_, startTime,
-            CHECKPOINT_FILENAME)
+            CHECKPOINT_FILENAME, particle_input)
         if not urqmd_success:
             print("\U000026D4  {} did not finish properly, skipped.".format(
                 urqmd_file_path),
@@ -831,7 +837,7 @@ def main(para_dict_):
             continue
 
         if not run_spvn_analysis(urqmd_file_path, num_threads,
-                                 final_results_folder, event_id):
+                                 final_results_folder, event_id, particle_input):
             print(f"Analysis failed for event {event_id}", flush=True)
             exitErrorTrigger = True
             continue

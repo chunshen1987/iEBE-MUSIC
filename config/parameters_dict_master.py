@@ -540,8 +540,7 @@ iss_dict = {
     'urqmd_seed': -1,  # inherit the resolved iSS seed
     'use_OSCAR_format': 0,  # output results in OSCAR format
     'use_OSCAR2013': 0,  # use OSCAR 2013 when OSCAR output is enabled
-    'use_gzip_format': 0,  # output results in gzip format (only works with
-    # store_samples_in_memory = 1)
+    'use_gzip_format': 0,  # output results in gzip format
     'use_binary_format': 1,
     'calculate_vn_to_order': 9,  # v_n's are calculated up to this order
     'use_pos_dN_only':
@@ -614,7 +613,7 @@ hadronic_afterburner_toolkit_dict = {
     # 3: reads outputs from Sangwook's UrQMD outputs
     #    (without header lines)
     # 4: reads outputs from UrQMD 3.3p2 outputs
-    # 10: reads outputf from gzip outputs
+    # 10: reads gzipped iSS particle records
     'ecoOutput': 1,  # 1: only save Qn without errorbars
     'analyze_flow': 1,  # 0/1: flag to perform flow analysis
     'analyze_HBT': 0,  # 0/1: flag to perform HBT analysis
@@ -963,19 +962,28 @@ def update_parameters_dict(par_dict_path, ran_seed):
 
 def configure_afterburner():
     """Set the sampler and analysis options required for the particle handoff."""
-    transport = control_dict['afterburner_type'].lower() == 'urqmd'
-    iss_dict.update(run_urqmd_in_memory=int(transport),
-                    perform_decays=int(not transport),
-                    use_UrQMD_format=0,
-                    use_OSCAR_format=0,
-                    use_gzip_format=0,
-                    use_binary_format=1)
-    if transport:
-        iss_dict['afterburner_type'] = 1
-        if iss_dict['randomSeed'] == 0 and iss_dict['urqmd_seed'] == -1:
-            # UrQMD requires a positive seed when it inherits the sampler seed.
-            iss_dict['randomSeed'] = 1
-    hadronic_afterburner_toolkit_dict['read_in_mode'] = 9
+    formats = ('use_binary_format', 'use_gzip_format', 'use_OSCAR_format',
+               'use_UrQMD_format')
+    enabled = [name for name in formats if iss_dict[name] != 0]
+    if len(enabled) > 1:
+        raise ValueError("Multiple iSS output formats enabled: "
+                         + ", ".join(enabled))
+    read_modes = {'use_binary_format': 9, 'use_gzip_format': 10}
+    if not enabled or enabled[0] not in read_modes:
+        raise ValueError("Enable exactly one supported iSS output format: "
+                         "use_binary_format or use_gzip_format")
+
+    afterburner = str(control_dict['afterburner_type']).lower()
+    if afterburner not in ('urqmd', 'decay'):
+        raise ValueError(f"Unknown afterburner type: {afterburner}")
+    transport = afterburner == 'urqmd'
+    iss_dict.update(afterburner_type=int(transport),
+                    run_urqmd_in_memory=int(transport),
+                    perform_decays=int(not transport))
+    if transport and iss_dict['randomSeed'] == 0 and iss_dict['urqmd_seed'] == -1:
+        # UrQMD requires a positive seed when it inherits the sampler seed.
+        iss_dict['randomSeed'] = 1
+    hadronic_afterburner_toolkit_dict['read_in_mode'] = read_modes[enabled[0]]
 
 
 def configure_polarization():
@@ -1279,6 +1287,9 @@ if __name__ == "__main__":
     if args.bayes_file != "":
         update_parameters_bayesian(args.bayes_file)
     set_derived_settings()
-    configure_afterburner()
+    try:
+        configure_afterburner()
+    except ValueError as error:
+        parser.error(str(error))
     configure_polarization()
     output_parameters_to_files(args.path)

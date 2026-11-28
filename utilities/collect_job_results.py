@@ -71,14 +71,15 @@ def collect(work, output, expected):
         for event in events:
             event_id = event.name[len(EVENT_PREFIX):]
             hydro = event / f"hydro_results_{event_id}"
-            particles = event / f"particle_list_{event_id}.bin"
             if hydro.is_dir():
                 target = diagnostics / "HYDRO_RESULTS" / hydro.name
                 shutil.copytree(hydro, target, dirs_exist_ok=True)
-            if particles.is_file():
-                target = diagnostics / "URQMD_RESULTS"
-                target.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(particles, target)
+            for suffix in ("bin", "gz"):
+                particles = event / f"particle_list_{event_id}.{suffix}"
+                if particles.is_file():
+                    target = diagnostics / "URQMD_RESULTS"
+                    target.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(particles, target)
         os.replace(combined, output)
 
 

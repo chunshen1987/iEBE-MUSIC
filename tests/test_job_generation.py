@@ -123,6 +123,7 @@ class JobGenerationTests(TestCase):
         ordinary = job / "UrQMDev_0/iSS/iSS_parameters.dat"
         spin = job / "UrQMDev_1/iSS/iSS_parameters.dat"
         self.assertIn("calculate_polarization = 0\n", ordinary.read_text())
+        self.assertIn("afterburner_type = 1\n", ordinary.read_text())
         self.assertIn("run_urqmd_in_memory = 1\n", ordinary.read_text())
         self.assertIn("use_binary_format = 1\n", ordinary.read_text())
         self.assertIn("randomSeed = 1\n", ordinary.read_text())
@@ -138,6 +139,44 @@ class JobGenerationTests(TestCase):
         argv = json.loads((job / "invocation.json").read_text())
         self.assertEqual(argv[2:4], ["2", "7"])
         self.assertEqual(argv[11], "True")
+
+    def test_decay_and_gzip_settings_follow_effective_parameter_overrides(self):
+        with self.parameters.open("a") as config:
+            config.write("control_dict['afterburner_type'] = 'DeCaY'\n"
+                         "iss_dict.update(afterburner_type=1, run_urqmd_in_memory=1, "
+                         "use_binary_format=1, use_gzip_format=0)\n"
+                         "hadronic_afterburner_toolkit_dict['read_in_mode'] = 21\n")
+        bayes = self.directory / "gzip point.txt"
+        bayes.write_text("use_binary_format 0\nuse_gzip_format 1\n")
+        self.assert_exit(self.generate("-b", bayes), 0)
+        job = self.work / "event_0"
+        sampler = (job / "UrQMDev_0/iSS/iSS_parameters.dat").read_text()
+        for setting in ("afterburner_type = 0", "run_urqmd_in_memory = 0",
+                        "perform_decays = 1", "use_binary_format = 0.0",
+                        "use_gzip_format = 1.0"):
+            self.assertIn(setting + "\n", sampler)
+        analysis = (job / "hadronic_afterburner_toolkit/parameters.dat").read_text()
+        self.assertIn("read_in_mode = 10\n", analysis)
+        script = (job / "run_afterburner.sh").read_text()
+        self.assertIn("samples=particle_samples.gz\n", script)
+        self.assertIn("particles=particle_samples.gz\n", script)
+
+    def test_invalid_output_formats_publish_no_jobs(self):
+        original = self.parameters.read_text()
+        settings = (("use_gzip_format=1", "Multiple iSS output formats"),
+                    ("use_OSCAR_format=1", "Multiple iSS output formats"),
+                    ("use_UrQMD_format=1", "Multiple iSS output formats"),
+                    ("use_binary_format=0", "Enable exactly one supported"),
+                    ("use_binary_format=0, use_OSCAR_format=1",
+                     "Enable exactly one supported"))
+        for options, diagnostic in settings:
+            self.parameters.write_text(original + f"iss_dict.update({options})\n")
+            for container in (False, True):
+                with self.subTest(options=options, container=container):
+                    result = self.generate(container=container)
+                    self.assert_exit(result, 2)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse(self.work.exists())
 
     def test_failed_replacement_keeps_existing_campaign(self):
         self.work.mkdir()
@@ -209,7 +248,8 @@ for event in range(int(start), int(start) + int(count)):
     group = f"spvn_results_{event}"
     with h5py.File(folder / f"{group}.h5", "w") as archive:
         archive.create_group(group).create_dataset("value", data=event)
-    (folder / f"particle_list_{event}.bin").write_bytes(b"particle list")
+    suffix = "bin" if event == int(start) else "gz"
+    (folder / f"particle_list_{event}.{suffix}").write_bytes(b"particle list")
 """)
         bayes = self.directory / "design point.txt"
         bayes.write_text("analyze_HBT 0\n")
@@ -239,6 +279,7 @@ for event in range(int(start), int(start) + int(count)):
             self.assertEqual(set(archive), {"spvn_results_7", "spvn_results_8"})
         diagnostics = job / "temp/playground_job folder_0/URQMD_RESULTS"
         self.assertTrue((diagnostics / "particle_list_7.bin").is_file())
+        self.assertTrue((diagnostics / "particle_list_8.gz").is_file())
         (job / "fail-launch").touch()
         self.assert_exit(self.run_command(["bash", script]), 0)
 

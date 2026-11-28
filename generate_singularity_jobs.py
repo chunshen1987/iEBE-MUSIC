@@ -362,6 +362,7 @@ def check_parameters(code_package_path, par_dict, bayes_file, seed):
         master.update_parameters_bayesian(str(bayes_file))
     validate_run_parameters(master)
     master.set_derived_settings()
+    master.configure_afterburner()
     return master
 
 
