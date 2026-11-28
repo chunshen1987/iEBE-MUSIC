@@ -1060,7 +1060,8 @@ def generate_campaign(args, code_package_path, parameter_dict, seed, n_threads,
         control["save_ipglasma_results"] = False
     if initial_type != "IPGlasma+KoMPoST":
         control["save_kompost_results"] = False
-    parameter_dict.output_parameters_to_files(working_folder_name)
+    print(f"\U0001F375  Staging input parameter files for {destination}...")
+    parameter_dict.output_parameters_to_files(working_folder_name, quiet=True)
 
     code_path = path.join(code_package_path, "codes")
     if not args.nocopy:

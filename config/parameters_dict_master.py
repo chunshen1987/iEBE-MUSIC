@@ -1181,11 +1181,12 @@ def update_parameters_bayesian(bayes_file):
                  "1.".format(bayes_file))
 
 
-def output_parameters_to_files(workfolder="."):
+def output_parameters_to_files(workfolder=".", *, quiet=False):
     """This function outputs parameters in dictionaries to files"""
     workfolder = path.abspath(workfolder)
-    print(
-        "\U0001F375  Output input parameter files to {}...".format(workfolder))
+    if not quiet:
+        print("\U0001F375  Output input parameter files to {}...".format(
+            workfolder))
     for idict, (parameters_dict, fname, itype) in enumerate(Parameters_list):
         output_folder = path.join(workfolder, path_list[idict])
         if not path.exists(output_folder):

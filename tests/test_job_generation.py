@@ -106,8 +106,13 @@ class JobGenerationTests(TestCase):
     def test_native_publish_uses_effective_parameters_and_resolving_links(self):
         bayes = self.directory / "bayes point.txt"
         bayes.write_text("calculate_polarization 1\nanalyze_HBT 1\n")
-        self.assert_exit(self.generate("-n", "2", "-n_hydro", "2", "-id", "5",
-                                       "-b", bayes), 0)
+        result = self.generate("-n", "2", "-n_hydro", "2", "-id", "5", "-b",
+                               bayes)
+        self.assert_exit(result, 0)
+        self.assertIn(f"Staging input parameter files for {self.work}...",
+                      result.stdout)
+        self.assertNotIn(".job folder-", result.stdout)
+        self.assertIn(f"Generated 2 jobs in {self.work}", result.stdout)
         self.assertEqual((self.work / "event_plan.tsv").read_text(),
                          "0\t5\t2\tself\n1\t7\t2\tself\n")
         job = self.work / "event_1"
