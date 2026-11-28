@@ -725,8 +725,9 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                         path.join(sub_event_folder, iSSParamFile))
         if para_dict.control_dict['compute_polarization']:
             sampler = Path(sub_event_folder, iSSParamFile)
-            disabled = ({"MC_sampling", "run_urqmd_in_memory"}
-                        if iev == n_urqmd_per_hydro else {"calculate_polarization"})
+            disabled = (
+                {"MC_sampling", "run_urqmd_in_memory", "run_smash_in_memory"}
+                if iev == n_urqmd_per_hydro else {"calculate_polarization"})
             lines = sampler.read_text().splitlines(keepends=True)
             worker_settings = []
             for line in lines:

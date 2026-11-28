@@ -38,14 +38,24 @@ worker runs hadronic transport inside iSS with ``afterburner_type = 1`` and
 ``run_urqmd_in_memory = 1`` in its sampler input. With ``'decay'``, iSS performs
 resonance decays with both settings set to ``0``.
 
+Set ``control_dict['afterburner_type'] = 'SMASH'`` for in-memory SMASH
+transport. The generator sets the iSS backend to ``2``, enables
+``run_smash_in_memory``, disables ``run_urqmd_in_memory``, and selects
+binary output with toolkit ``read_in_mode = 9``. When no MUSIC EOS is
+specified, it selects the SMASH-compatible hotQCD EOS ``91``. An explicit
+``EOS_to_use = 9`` triggers a warning and is replaced with ``91``. Existing
+installations can fetch the EOS 91 table with
+``bash codes/MUSIC_code/EOS/download_hotQCD.sh SMASH_binary`` from the
+repository root.
+
 Set ``control_dict['afterburner_nIter']`` to the number of iSS invocations
 per worker. The default of ``1`` runs iSS once per worker.
 
-By default, ``iss_dict`` enables ``use_binary_format`` and the analysis toolkit
-uses ``read_in_mode = 9``. To use gzip output, set ``use_gzip_format = 1`` and
-``use_binary_format = 0`` in ``iss_dict``. The toolkit then uses
-``read_in_mode = 10``. Job generation requires exactly one of these formats
-and reports conflicting flags before publishing any jobs.
+For UrQMD and decay, ``iss_dict`` enables ``use_binary_format`` by default and
+the toolkit uses ``read_in_mode = 9``. To use gzip output for those workflows,
+set ``use_gzip_format = 1`` and ``use_binary_format = 0`` in ``iss_dict``.
+The toolkit then uses ``read_in_mode = 10``. Job generation requires exactly
+one of these formats and reports conflicting flags before publishing any jobs.
 
 After setting up jobs, one can use the script :code:`submit_all_jobs.sh` to
 submit all the jobs to cluster. On NERSC, the job submission script will be

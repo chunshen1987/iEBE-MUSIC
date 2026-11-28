@@ -127,6 +127,7 @@ class JobGenerationTests(TestCase):
         self.assertIn("calculate_polarization = 0\n", ordinary.read_text())
         self.assertIn("afterburner_type = 1\n", ordinary.read_text())
         self.assertIn("run_urqmd_in_memory = 1\n", ordinary.read_text())
+        self.assertIn("run_smash_in_memory = 0\n", ordinary.read_text())
         self.assertIn("use_binary_format = 1\n", ordinary.read_text())
         self.assertIn("randomSeed = 1\n", ordinary.read_text())
         self.assertIn("music_binary_surface_columns = 36\n", ordinary.read_text())
@@ -162,6 +163,61 @@ class JobGenerationTests(TestCase):
         script = (job / "run_afterburner.sh").read_text()
         self.assertIn("samples=particle_samples.gz\n", script)
         self.assertIn("particles=particle_samples.gz\n", script)
+
+    def test_smash_forces_binary_transport_and_keeps_spin_sampling_disabled(self):
+        with self.parameters.open("a") as config:
+            config.write("control_dict['afterburner_type'] = 'SMASH'\n"
+                         "iss_dict.update(afterburner_type=1, run_urqmd_in_memory=1, "
+                         "run_smash_in_memory=0, use_binary_format=0, "
+                         "use_gzip_format=1, use_OSCAR_format=1, use_UrQMD_format=1, "
+                         "calculate_polarization=1)\n"
+                         "hadronic_afterburner_toolkit_dict['read_in_mode'] = 10\n")
+        self.assert_exit(self.generate("-seed", "0"), 0)
+        job = self.work / "event_0"
+        sampler = (job / "UrQMDev_0/iSS/iSS_parameters.dat").read_text()
+        for setting in ("afterburner_type = 2", "run_urqmd_in_memory = 0",
+                        "run_smash_in_memory = 1", "perform_decays = 0",
+                        "use_binary_format = 1", "use_gzip_format = 0",
+                        "use_OSCAR_format = 0", "use_UrQMD_format = 0",
+                        "randomSeed = 1"):
+            self.assertIn(setting + "\n", sampler)
+        spin = (job / "UrQMDev_1/iSS/iSS_parameters.dat").read_text()
+        self.assertIn("MC_sampling = 0\n", spin)
+        self.assertIn("run_urqmd_in_memory = 0\n", spin)
+        self.assertIn("run_smash_in_memory = 0\n", spin)
+        analysis = (job / "hadronic_afterburner_toolkit/parameters.dat").read_text()
+        self.assertIn("read_in_mode = 9\n", analysis)
+        self.assertIn("EOS_to_use  91\n", (job / "MUSIC/music_input_mode_2").read_text())
+        self.assert_exit(self.run_command(["bash", job / "submit_job.script"]), 0)
+        self.assertEqual(json.loads((job / "invocation.json").read_text())[-2], "smash")
+
+        self.work = self.directory / "container job"
+        self.assert_exit(self.generate(container=True), 0)
+
+    def test_smash_warns_and_replaces_incompatible_music_eos(self):
+        with self.parameters.open("a") as config:
+            config.write("control_dict['afterburner_type'] = 'SMASH'\n"
+                         "music_dict = {'EOS_to_use': 9}\n")
+        for container in (False, True):
+            with self.subTest(container=container):
+                self.work = self.directory / ("container job" if container
+                                              else "native job")
+                result = self.generate(container=container)
+                self.assert_exit(result, 0)
+                self.assertIn("EOS_to_use = 9 is incompatible with SMASH",
+                              result.stderr)
+                self.assertIn("Switching to EOS_to_use = 91", result.stderr)
+                if not container:
+                    hydro = self.work / "event_0/MUSIC/music_input_mode_2"
+                    self.assertIn("EOS_to_use  91\n", hydro.read_text())
+        with self.parameters.open("a") as config:
+            config.write("music_dict['EOS_to_use'] = 14\n")
+        self.work = self.directory / "compatible eos job"
+        result = self.generate()
+        self.assert_exit(result, 0)
+        self.assertNotIn("EOS_to_use", result.stderr)
+        hydro = self.work / "event_0/MUSIC/music_input_mode_2"
+        self.assertIn("EOS_to_use  14\n", hydro.read_text())
 
     def test_invalid_output_formats_publish_no_jobs(self):
         original = self.parameters.read_text()

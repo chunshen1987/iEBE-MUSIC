@@ -15,7 +15,7 @@ control_dict = {
     'initial_state_type':
         "3DMCGlauber_dynamical",  # options: IPGlasma, IPGlasma+KoMPoST,
     #          3DMCGlauber_dynamical, 3DMCGlauber_consttau
-    'afterburner_type': "UrQMD",  # options: UrQMD, decay
+    'afterburner_type': "UrQMD",  # options: UrQMD, SMASH, decay
     'afterburner_nIter': 1,  # number of iSS invocations per afterburner worker
     'save_ipglasma_results': False,  # flag to save IPGlasma results
     'save_kompost_results': False,  # flag to save kompost results
@@ -339,6 +339,7 @@ music_dict = {
     # 1: EOS-Q from azhydro
     # 7: lattice EOS s95p-v1.2 for UrQMD
     # 9: hotQCD EOS with UrQMD
+    # 91: hotQCD EOS with SMASH
     # 14: neos_BQS lattice EoS at finite mu_B
     # 17: BEST lattice EoS at finite mu_B
     # transport coefficients
@@ -965,8 +966,23 @@ def update_parameters_dict(par_dict_path, ran_seed):
 
 def configure_afterburner():
     """Set the sampler and analysis options required for the particle handoff."""
+    afterburner = str(control_dict['afterburner_type']).lower()
+    sampler_types = {'decay': 0, 'urqmd': 1, 'smash': 2}
+    if afterburner not in sampler_types:
+        raise ValueError(f"Unknown afterburner type: {afterburner}")
+
     formats = ('use_binary_format', 'use_gzip_format', 'use_OSCAR_format',
                'use_UrQMD_format')
+    if afterburner == 'smash':
+        iss_dict.update({name: int(name == 'use_binary_format')
+                         for name in formats})
+        # The pinned iSS interprets EOS 9 as UrQMD regardless of its input flag.
+        if music_dict['EOS_to_use'] == 9:
+            if 'EOS_to_use' in user_parameter_keys:
+                print("Warning: MUSIC EOS_to_use = 9 is incompatible with SMASH. "
+                      "Switching to EOS_to_use = 91.", file=sys.stderr)
+            music_dict['EOS_to_use'] = 91
+
     enabled = [name for name in formats if iss_dict[name] != 0]
     if len(enabled) > 1:
         raise ValueError("Multiple iSS output formats enabled: "
@@ -976,15 +992,13 @@ def configure_afterburner():
         raise ValueError("Enable exactly one supported iSS output format: "
                          "use_binary_format or use_gzip_format")
 
-    afterburner = str(control_dict['afterburner_type']).lower()
-    if afterburner not in ('urqmd', 'decay'):
-        raise ValueError(f"Unknown afterburner type: {afterburner}")
-    transport = afterburner == 'urqmd'
-    iss_dict.update(afterburner_type=int(transport),
-                    run_urqmd_in_memory=int(transport),
-                    perform_decays=int(not transport))
-    if transport and iss_dict['randomSeed'] == 0 and iss_dict['urqmd_seed'] == -1:
-        # UrQMD requires a positive seed when it inherits the sampler seed.
+    iss_dict.update(afterburner_type=sampler_types[afterburner],
+                    run_urqmd_in_memory=int(afterburner == 'urqmd'),
+                    run_smash_in_memory=int(afterburner == 'smash'),
+                    perform_decays=int(afterburner == 'decay'))
+    if (afterburner != 'decay' and iss_dict['randomSeed'] == 0
+            and iss_dict[f'{afterburner}_seed'] == -1):
+        # Both transports require a positive inherited seed.
         iss_dict['randomSeed'] = 1
     hadronic_afterburner_toolkit_dict['read_in_mode'] = read_modes[enabled[0]]
 
