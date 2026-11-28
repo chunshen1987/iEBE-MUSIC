@@ -17,7 +17,7 @@ get_pinned() {
 
 # download 3DMCGlauber
 get_pinned https://github.com/chunshen1987/3dMCGlauber \
-    4932149d7f92aadbbe4472017537064e7f9eb958 3dMCGlauber_code
+    6cf5ea61ca5ffe2e51bff6365da18e179a9454be 3dMCGlauber_code
 
 # download IPGlasma (devel branch)
 get_pinned https://github.com/schenke/ipglasma \
