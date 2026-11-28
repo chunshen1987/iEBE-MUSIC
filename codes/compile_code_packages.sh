@@ -116,14 +116,20 @@ if [ $status -ne 0 ]; then
     exit $status
 fi
 
-# download iSS particle sampler
-echo -e "${Green}compile iSS ... ${NC}"
+# iSS fetches and builds the UrQMD sources during configuration.
+echo -e "${Green}compile iSS with UrQMD ... ${NC}"
 (
+    set -e
+    iss_cmake_options=(-Dlink_with_lib=OFF -DISS_ENABLE_URQMD=ON)
+    if [ -n "${ISS_URQMD_SOURCE_DIR:-}" ]; then
+        urqmd_source_dir=$(cd "$ISS_URQMD_SOURCE_DIR" && pwd)
+        iss_cmake_options+=("-DISS_URQMD_SOURCE_DIR=${urqmd_source_dir}")
+    fi
     cd iSS_code
     rm -fr build
     mkdir -p build
     cd build
-    CC=${CCFlag} CXX=${CXXFlag} cmake .. -Dlink_with_lib=OFF
+    CC=${CCFlag} CXX=${CXXFlag} FC=${FCFlag} cmake .. "${iss_cmake_options[@]}"
     make -j${number_of_cores_to_compile}
     make install
 )
@@ -131,23 +137,6 @@ status=$?
 if [ $status -ne 0 ]; then
     exit $status
 fi
-
-# download UrQMD afterburner
-echo -e "${Green}compile UrQMD ... ${NC}"
-(
-    cd urqmd_code
-    FC=${FCFlag} make -j${number_of_cores_to_compile}
-)
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
-mkdir -p osc2u
-cp urqmd_code/osc2u/osc2u.e osc2u/
-mkdir -p urqmd
-cp urqmd_code/urqmd/runqmd.sh urqmd/
-cp urqmd_code/urqmd/uqmd.burner urqmd/
-
 
 # download hadronic afterner
 echo -e "${Green}compile hadronic afterburner toolkit ... ${NC}"

@@ -33,6 +33,12 @@ supports single thread, we parallize :code:`-n_urqmd` transport simulation
 at the framework level. Users can set :code:`n_urqmd` = :code:`n_th` to use
 all the available resource available after hydrodynamic simualtions.
 
+With the default ``control_dict['afterburner_type'] = 'UrQMD'``, each sampler
+worker runs hadronic transport inside iSS. With ``'decay'``, iSS performs
+resonance decays. Both workflows use the iSS binary particle format and
+the analysis toolkit's ``read_in_mode = 9``. Regenerate job folders to use
+the updated workflow.
+
 After setting up jobs, one can use the script :code:`submit_all_jobs.sh` to
 submit all the jobs to cluster. On NERSC, the job submission script will be
 generated at the work_folder. One can go to that directory and submit the job

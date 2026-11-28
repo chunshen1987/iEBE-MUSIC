@@ -26,7 +26,7 @@ class JobGenerationTests(TestCase):
         self.parameters = self.directory / "sample.py.config file.py"
         self.parameters.write_text(
             "control_dict = {'initial_state_type': '3DMCGlauber_dynamical',"
-            " 'afterburner_type': 'decay', 'walltime': '04:12:00'}\n"
+            " 'walltime': '04:12:00'}\n"
             "iss_dict = {'calculate_polarization': 0}\n"
             "hadronic_afterburner_toolkit_dict = {'analyze_HBT': 0}\n")
         self.image = self.directory / "image file.sif"
@@ -107,7 +107,7 @@ class JobGenerationTests(TestCase):
         bayes = self.directory / "bayes point.txt"
         bayes.write_text("calculate_polarization 1\nanalyze_HBT 1\n")
         result = self.generate("-n", "2", "-n_hydro", "2", "-id", "5", "-b",
-                               bayes)
+                               bayes, "-seed", "0")
         self.assert_exit(result, 0)
         self.assertIn(f"Staging input parameter files for {self.work}...",
                       result.stdout)
@@ -123,7 +123,17 @@ class JobGenerationTests(TestCase):
         ordinary = job / "UrQMDev_0/iSS/iSS_parameters.dat"
         spin = job / "UrQMDev_1/iSS/iSS_parameters.dat"
         self.assertIn("calculate_polarization = 0\n", ordinary.read_text())
+        self.assertIn("run_urqmd_in_memory = 1\n", ordinary.read_text())
+        self.assertIn("use_binary_format = 1\n", ordinary.read_text())
+        self.assertIn("randomSeed = 1\n", ordinary.read_text())
+        self.assertIn("music_binary_surface_columns = 36\n", ordinary.read_text())
         self.assertIn("MC_sampling = 0\n", spin.read_text())
+        self.assertIn("run_urqmd_in_memory = 0\n", spin.read_text())
+        for directory in (job, job / "UrQMDev_0"):
+            analysis_settings = directory / "hadronic_afterburner_toolkit/parameters.dat"
+            self.assertIn("read_in_mode = 9\n", analysis_settings.read_text())
+        self.assertFalse((job / "UrQMDev_0/osc2u").exists())
+        self.assertFalse((job / "UrQMDev_0/urqmd").exists())
         self.assert_exit(self.run_command(["bash", job / "submit_job.script"]), 0)
         argv = json.loads((job / "invocation.json").read_text())
         self.assertEqual(argv[2:4], ["2", "7"])

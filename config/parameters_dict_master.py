@@ -484,6 +484,7 @@ photon_dict = {
 # iSS
 iss_dict = {
     'hydro_mode': 2,  # mode for reading in freeze out information
+    'music_binary_surface_columns': 36,  # pinned MUSIC writes nQ and nS
     'afterburner_type': 1,  # 0: PDG_Decay, 1: UrQMD, 2: SMASH
     'turn_on_bulk': 0,  # read in bulk viscous pressure
     'turn_on_rhob': 0,  # read in net baryon chemical potential
@@ -532,10 +533,16 @@ iss_dict = {
     'output_samples_into_files':
         0,  # output particle samples into individual files
     'store_samples_in_memory': 1,  # flag to store particle samples in memory
-    'use_OSCAR_format': 1,  # output results in OSCAR format
+    'use_UrQMD_format': 0,  # write UrQMD file 14 from sampled particles
+    'run_urqmd_in_memory': 1,  # run the UrQMD cascade linked into iSS
+    'urqmd_duration': 8000,  # cascade duration in fm/c
+    'urqmd_max_step': 8000,  # maximum cascade timestep in fm/c
+    'urqmd_seed': -1,  # inherit the resolved iSS seed
+    'use_OSCAR_format': 0,  # output results in OSCAR format
+    'use_OSCAR2013': 0,  # use OSCAR 2013 when OSCAR output is enabled
     'use_gzip_format': 0,  # output results in gzip format (only works with
     # store_samples_in_memory = 1)
-    'use_binary_format': 0,
+    'use_binary_format': 1,
     'calculate_vn_to_order': 9,  # v_n's are calculated up to this order
     'use_pos_dN_only':
         0,  # 1: all negative emission functions will be skipped. 
@@ -599,7 +606,7 @@ iss_dict = {
 # hadronic afterburner toolkit
 hadronic_afterburner_toolkit_dict = {
     'echo_level': 9,  # control the mount of print messages
-    'read_in_mode': 21,  # mode for reading in particle information
+    'read_in_mode': 9,  # read the binary iSS particle records
     # 0: reads outputs from OSCAR outputs
     # 1: reads outputs from UrQMD outputs
     # 2: reads outputs from zipped UrQMD outputs
@@ -613,6 +620,7 @@ hadronic_afterburner_toolkit_dict = {
     'analyze_HBT': 0,  # 0/1: flag to perform HBT analysis
     'analyze_balance_function': 0,  # 0/1: flag to analyze Balance function
     'analyze_ebe_yield': 0,  # 0/1: flag to analyze ebe dis. of particle yield
+    'collect_neutral_particles': 0,  # include neutral particle observables
     'read_in_real_mixed_events': 0,  # 0/1: read in real mixed events
     'randomSeed': -1,
     'particle_monval': 211,  # particle Monte-Carlo number
@@ -621,6 +629,7 @@ hadronic_afterburner_toolkit_dict = {
     'event_buffer_size': 100000,  # the number of events read in at once
     'resonance_weak_feed_down_flag': 0,  # include weak feed down contribution
     'resonance_feed_down_flag': 0,  # perform resonance feed down
+    'resonance_decay_parallel': 0,
     # (will read in all hadrons and filter particle
     #  after decays are performed)
     'select_resonances_flag':
@@ -666,6 +675,7 @@ hadronic_afterburner_toolkit_dict = {
     'intrinsic_dtau': 0.01,  # dtau in the output samples
     'intrinsic_dx': 0.1,  # dx in the output samples
     # Parameters for HBT correlation functions
+    'hbt_raw_output': 1,  # write raw correlation counts
     'long_comoving_boost':
         1,  # whether qlong will be boost by the pair velocity
     'needed_number_of_pairs': 30000000,  # number of pairs for eack K point
@@ -949,12 +959,23 @@ def update_parameters_dict(par_dict_path, ran_seed):
     hadronic_afterburner_toolkit_dict['randomSeed'] = ran_seed
     user_level_settings['ipglasma'] = dict(ipglasma_dict)
     user_level_settings['tOut'] = kompost_dict['KoMPoSTInputs']['tOut']
-    afterburner_type = control_dict["afterburner_type"]
-    if isinstance(afterburner_type, str) and afterburner_type.lower() == "decay":
-        iss_dict['use_OSCAR_format'] = 0
-        iss_dict['use_binary_format'] = 1
-        iss_dict['perform_decays'] = 1
-        hadronic_afterburner_toolkit_dict['read_in_mode'] = 9
+
+
+def configure_afterburner():
+    """Set the sampler and analysis options required for the particle handoff."""
+    transport = control_dict['afterburner_type'].lower() == 'urqmd'
+    iss_dict.update(run_urqmd_in_memory=int(transport),
+                    perform_decays=int(not transport),
+                    use_UrQMD_format=0,
+                    use_OSCAR_format=0,
+                    use_gzip_format=0,
+                    use_binary_format=1)
+    if transport:
+        iss_dict['afterburner_type'] = 1
+        if iss_dict['randomSeed'] == 0 and iss_dict['urqmd_seed'] == -1:
+            # UrQMD requires a positive seed when it inherits the sampler seed.
+            iss_dict['randomSeed'] = 1
+    hadronic_afterburner_toolkit_dict['read_in_mode'] = 9
 
 
 def configure_polarization():
@@ -1258,5 +1279,6 @@ if __name__ == "__main__":
     if args.bayes_file != "":
         update_parameters_bayesian(args.bayes_file)
     set_derived_settings()
+    configure_afterburner()
     configure_polarization()
     output_parameters_to_files(args.path)

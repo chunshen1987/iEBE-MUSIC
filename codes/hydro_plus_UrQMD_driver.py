@@ -403,7 +403,7 @@ def run_urqmd_event(event_id):
 
 def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
                     startTime, checkPointFileName):
-    """Publish a combined particle list only after every worker succeeds."""
+    """Publish the combined iSS binary records after all workers succeed."""
     results = Path(final_results_folder, f"particle_list_{event_id}.bin")
     if para_dict["compute_polarization"]:
         spin_results = Path(final_results_folder, f"spin_results_{event_id}")
@@ -424,13 +424,17 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
                 checkPoint(startTime, checkPointFileName, final_results_folder)
 
     complete = results.with_suffix(".bin.complete")
-    if complete.is_file() and nonempty_file(results):
+    # Older campaigns used an empty marker for the legacy UrQMD binary.
+    sample_format = f"iSS binary mode 9 ({para_dict['afterburner_type']})\n"
+    if (complete.is_file() and nonempty_file(results)
+            and complete.read_text() == sample_format):
         print(f"Reusing afterburner results in {results}", flush=True)
         return True, str(results)
     complete.unlink(missing_ok=True)
     results.unlink(missing_ok=True)
 
-    print(f"[{time.asctime()}] Running the afterburner ...", flush=True)
+    print(f"[{time.asctime()}] Running iSS with {para_dict['afterburner_type']} ...",
+          flush=True)
     worker_files = [
         Path(f"UrQMDev_{iev}", "UrQMD_results", "particle_list.bin")
         for iev in range(n_urqmd)
@@ -454,7 +458,7 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
                 with filename.open("rb") as sample:
                     shutil.copyfileobj(sample, combined)
         replace(temporary, results)
-        complete.touch()
+        complete.write_text(sample_format)
     except OSError as error:
         print(f"Could not combine afterburner results: {error}", flush=True)
         return False, str(results)
@@ -815,7 +819,7 @@ def main(para_dict_):
             exitErrorTrigger = True
             continue
 
-        # then run UrQMD events in parallel
+        # Each worker runs iSS sampling and the configured afterburner.
         urqmd_success, urqmd_file_path = run_urqmd_shell(
             n_urqmd, final_results_folder, event_id, para_dict_, startTime,
             CHECKPOINT_FILENAME)

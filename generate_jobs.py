@@ -457,9 +457,9 @@ rm -fr ../hydro_event
     script.close()
 
 
-def generate_script_afterburner(folder_name, HBT_flag, afterburner_type: str,
-                                nIter: int, logfile: str):
-    """This function generates script for hadronic afterburner"""
+def generate_script_afterburner(folder_name, HBT_flag, nIter: int,
+                                logfile: str):
+    """Run iSS sampling and its configured afterburner in each worker."""
     working_folder = folder_name
 
     script = open(path.join(working_folder, "run_afterburner.sh"), "w")
@@ -483,7 +483,6 @@ surfaceFile=`ls hydro_event | grep "surface"`
 do
     export OMP_NUM_THREADS=1
     cd iSS
-    export OMP_NUM_THREADS=1
     RANDOMSEED=`cat iSS_parameters.dat | grep "randomSeed" | cut -f 3 -d " "`
     if [ $RANDOMSEED != "-1" ]; then
         RANDOMSEED=$((RANDOMSEED + iev))
@@ -495,48 +494,24 @@ do
     if [ -f ../hydro_event/spectators.dat ]; then
         cp ../hydro_event/spectators.dat results/spectators.dat
     fi
-    rm -f OSCAR.DAT particle_samples.bin
+    rm -f particle_samples.bin
     if [ $SubEventId = "0" ] && [ $iev -eq "0" ]; then
     """)
     script.write("    ./iSS.e randomSeed=$RANDOMSEED 2>&1 {0}".format(logfile))
     script.write("""
     else
-        ./iSS.e randomSeed=$RANDOMSEED 2>&1 > run.log
+        ./iSS.e randomSeed=$RANDOMSEED > run.log 2>&1
     fi
     """)
     script.write(f"echo nIter: $iev 2>&1 {logfile}")
 
-    if afterburner_type == "urqmd":
-        script.write("""
-    cd ../osc2u
-    rm -f fort.14
-    ./osc2u.e < ../iSS/OSCAR.DAT > run.log
-    mv fort.14 ../urqmd/OSCAR.input
-    rm -fr ../iSS/OSCAR.DAT
-    cd ../urqmd
-    rm -f particle_list.dat
-    ./runqmd.sh > run.log
-    test -s particle_list.dat
-""")
-        script.write("""
-    mv particle_list.dat ../UrQMD_results/particle_list_${iev}.dat
-    rm -fr OSCAR.input
-    cd ..
-    ../hadronic_afterburner_toolkit/convert_to_binary.e UrQMD_results/particle_list_${iev}.dat binary
-    rm -fr UrQMD_results/particle_list_${iev}.dat
-    test -s UrQMD_results/particle_list_${iev}.bin
-    cat UrQMD_results/particle_list_${iev}.bin >> UrQMD_results/particle_list.bin
-    rm -fr UrQMD_results/particle_list_${iev}.bin
-done
-""")
-    elif afterburner_type == "decay":
-        script.write("""
+    script.write("""
     test -s particle_samples.bin
     cat particle_samples.bin >> ../UrQMD_results/particle_list.bin
     rm -fr particle_samples.bin
     cd ..
 done
-        """)
+""")
     if HBT_flag:
         script.write("""
     cd hadronic_afterburner_toolkit
@@ -724,8 +699,8 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
     if para_dict.control_dict['compute_polarization']:
         generate_script_spinPol(event_folder, n_threads, logfile)
 
-    generate_script_afterburner(event_folder, HBT_flag, afterburner_type,
-                                afterburner_nIter, logfile)
+    generate_script_afterburner(event_folder, HBT_flag, afterburner_nIter,
+                                logfile)
 
     generate_script_analyze_spvn(event_folder, HBT_flag, logfile)
 
@@ -743,24 +718,19 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                         path.join(sub_event_folder, iSSParamFile))
         if para_dict.control_dict['compute_polarization']:
             sampler = Path(sub_event_folder, iSSParamFile)
-            setting = ("MC_sampling" if iev == n_urqmd_per_hydro
-                       else "calculate_polarization")
+            disabled = ({"MC_sampling", "run_urqmd_in_memory"}
+                        if iev == n_urqmd_per_hydro else {"calculate_polarization"})
             lines = sampler.read_text().splitlines(keepends=True)
-            sampler.write_text("".join(
-                f"{setting} = 0\n" if line.partition("=")[0].strip() == setting
-                else line for line in lines))
+            worker_settings = []
+            for line in lines:
+                setting = line.partition("=")[0].strip()
+                worker_settings.append(f"{setting} = 0\n" if setting in disabled
+                                       else line)
+            sampler.write_text("".join(worker_settings))
 
         link_package_files(path.join(code_path, "iSS_code"),
                            path.join(sub_event_folder, "iSS"),
                            ("iSS_tables", "iSS.e"), relative_links)
-        if afterburner_type == "urqmd":
-            shutil.copytree(path.join(code_path, 'osc2u'),
-                            path.join(sub_event_folder, 'osc2u'))
-            shutil.copytree(path.join(code_path, 'urqmd'),
-                            path.join(sub_event_folder, 'urqmd'))
-            link_package_files(path.join(code_path, "urqmd_code", "urqmd"),
-                               path.join(sub_event_folder, "urqmd"),
-                               ("urqmd.e",), relative_links)
         if HBT_flag:
             shutil.copytree(
                 path.join(code_path, 'hadronic_afterburner_toolkit'),
@@ -1052,6 +1022,7 @@ def generate_campaign(args, code_package_path, parameter_dict, seed, n_threads,
     if bayes_file is not None:
         parameter_dict.update_parameters_bayesian(str(bayes_file))
     parameter_dict.set_derived_settings()
+    parameter_dict.configure_afterburner()
     parameter_dict.configure_polarization()
     plan = initial_condition_jobs(parameter_dict, args.job_process_id,
                                   args.n_jobs, args.n_hydro_per_job)

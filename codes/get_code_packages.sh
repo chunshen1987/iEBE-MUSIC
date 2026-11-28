@@ -31,17 +31,13 @@ get_pinned https://github.com/chunshen1987/KoMPoST \
 get_pinned https://github.com/MUSIC-fluid/MUSIC \
     e60244a39e5a984802a6dc81a2fea26a84bfe06b MUSIC_code
 
-# download iSS particle sampler (dev branch)
+# download iSS particle sampler with in-memory UrQMD transport
 get_pinned https://github.com/chunshen1987/iSS \
-    fcfc5c27047aac68acd4adb883249bcdbcb0447b iSS_code
+    63d4569c53467bd608d597e89549e5838f45479d iSS_code
 
 # download photonEmission wrapper
 get_pinned https://github.com/chunshen1987/photonEmission_hydroInterface \
     aceacef05f610691e80ecfaf2a8a823d0323917b photonEmission_hydroInterface_code
-
-# download UrQMD afterburner
-get_pinned https://Chunshen1987@bitbucket.org/Chunshen1987/urqmd_afterburner.git \
-    09eeac28b5861d68d166c1f89b2e97e0a0ebfe8f urqmd_code
 
 # download hadronic afterner (dev branch)
 get_pinned https://github.com/chunshen1987/hadronic_afterburner_toolkit \

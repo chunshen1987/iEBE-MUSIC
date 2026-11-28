@@ -85,8 +85,7 @@ done
                             f"printf '{worker}' > particle_samples.bin")
         self.analysis()
         generate_jobs.generate_script_hydro(str(self.job), 2, True)
-        generate_jobs.generate_script_afterburner(str(self.job), False,
-                                                   "decay", 1, "")
+        generate_jobs.generate_script_afterburner(str(self.job), False, 1, "")
         generate_jobs.generate_script_analyze_spvn(str(self.job), False, "")
         generate_jobs.generate_script_photon(str(self.job), 2, "")
         generate_jobs.generate_script_kompost(str(self.job), 2, "")
@@ -231,26 +230,25 @@ printf '1' > particle_samples.bin
         self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
                          b"0011")
 
-    def test_urqmd_failure_does_not_accept_particle_file_from_failed_run(self):
+    def test_integrated_urqmd_rejects_legacy_cache_and_failed_worker_output(self):
         self.glauber()
-        generate_jobs.generate_script_afterburner(str(self.job), False,
-                                                   "urqmd", 1, "")
-        self.executable("hadronic_afterburner_toolkit/convert_to_binary.e",
-                        'cp "$1" "${1%.dat}.bin"')
-        for worker in range(2):
-            self.executable(f"UrQMDev_{worker}/iSS/iSS.e",
-                            f"printf '{worker}' > OSCAR.DAT")
-            self.executable(f"UrQMDev_{worker}/osc2u/osc2u.e", "cat > fort.14")
-            self.executable(f"UrQMDev_{worker}/urqmd/runqmd.sh",
-                            "cp OSCAR.input particle_list.dat")
-        script = "UrQMDev_1/urqmd/runqmd.sh"
-        self.executable(script, "cp OSCAR.input particle_list.dat\nexit 9")
+        self.analysis(status=9)
+        self.assert_exit(self.submit(afterburner="urqmd"), 73)
+        self.write("EVENT_RESULTS_0/particle_list_0.bin", "legacy binary")
+        self.write("EVENT_RESULTS_0/particle_list_0.bin.complete", "")
+        script = "UrQMDev_1/iSS/iSS.e"
+        self.executable(script, "printf '1' > particle_samples.bin\nexit 9")
         self.assert_exit(self.submit(afterburner="urqmd"), 73)
         self.assertFalse((self.event / "particle_list_0.bin").exists())
-        self.executable(script, "cp OSCAR.input particle_list.dat")
-        self.assert_exit(self.submit(afterburner="urqmd"), 0)
+        self.executable(script, "printf '1' > particle_samples.bin")
+        self.assert_exit(self.submit(afterburner="urqmd"), 73)
         self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
                          b"0011")
+        self.analysis()
+        self.executable(script, "exit 9")
+        result = self.submit(afterburner="urqmd")
+        self.assert_exit(result, 0)
+        self.assertIn("Reusing afterburner results", result.stdout)
 
     def test_photon_and_analysis_failures_do_not_publish_results(self):
         self.glauber()
@@ -343,8 +341,7 @@ echo 'MUSIC run is Finished.'
 
     def test_hbt_workers_use_the_event_rapidity_shift(self):
         self.glauber()
-        generate_jobs.generate_script_afterburner(str(self.job), True,
-                                                   "decay", 1, "")
+        generate_jobs.generate_script_afterburner(str(self.job), True, 1, "")
         generate_jobs.generate_script_analyze_spvn(str(self.job), True, "")
         for worker in range(2):
             self.executable(
