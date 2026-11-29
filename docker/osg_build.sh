@@ -50,23 +50,6 @@ install_datasets() {
     (cd EOS_database && bash download_EOSdatabase1D.sh && bash download_QGPViscositydatabase1D.sh)
     (cd initialcondition_database && bash download_smoothTATB.sh)
     (cd config/arXiv_2408.00537 && bash download_posteriorChain.sh)
-
-    cd config/arXiv_2507.11394
-    archive=$(mktemp)
-    if [[ -f /source-cache/posterior_chains.tar.gz ]]; then
-        cp /source-cache/posterior_chains.tar.gz "$archive"
-    else
-        curl --fail --location --retry 3 --silent --show-error \
-            'https://zenodo.org/records/15920131/files/posterior_chains.tar.gz?download=1' \
-            --output "$archive"
-    fi
-    printf 'b1f8efca2f73cb7a0b5233fe69dedc79  %s\n' "$archive" | md5sum -c -
-    tar -xzf "$archive"
-    for model in Posterior1 Posterior2 Posterior3; do
-        test -s "PosteriorChains/$model/posteriorChain.pkl"
-        mv "PosteriorChains/$model/posteriorChain.pkl" "$model/"
-    done
-    rm -r "$archive" PosteriorChains
 }
 
 prepare_runtime() {

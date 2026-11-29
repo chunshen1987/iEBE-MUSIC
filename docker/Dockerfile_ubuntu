@@ -1,3 +1,6 @@
+ARG POSTERIOR_MIRROR_PLATFORM=linux/amd64
+# Read data from this image without running any of its binaries.
+FROM --platform=${POSTERIOR_MIRROR_PLATFORM} chunshen1987/iebe-music@sha256:9ca34809d755eeecfa89f0169b40779ddc106eb008d246f37876e092b8496711 AS posterior_mirror
 FROM ubuntu:22.04 AS source_cache
 FROM ubuntu:22.04 AS builder
 
@@ -36,23 +39,10 @@ RUN cd EOS_database \
     && bash download_posteriorChain.sh
 
 # Verify the published archive before installing the three posterior chains.
-RUN --mount=from=source_cache,target=/source-cache set -eu; \
-    cd config/arXiv_2507.11394; \
-    archive=$(mktemp); \
-    if [ -f /source-cache/posterior_chains.tar.gz ]; then \
-        cp /source-cache/posterior_chains.tar.gz "$archive"; \
-    else \
-        curl --fail --location --retry 3 --silent --show-error \
-            'https://zenodo.org/records/15920131/files/posterior_chains.tar.gz?download=1' \
-            --output "$archive"; \
-    fi; \
-    printf 'b1f8efca2f73cb7a0b5233fe69dedc79  %s\n' "$archive" | md5sum -c -; \
-    tar -xzf "$archive"; \
-    for model in Posterior1 Posterior2 Posterior3; do \
-        test -s "PosteriorChains/$model/posteriorChain.pkl"; \
-        mv "PosteriorChains/$model/posteriorChain.pkl" "$model/"; \
-    done; \
-    rm -r "$archive" PosteriorChains
+RUN --mount=from=source_cache,target=/source-cache \
+    --mount=from=posterior_mirror,source=/opt/iEBE-MUSIC/config/arXiv_2507.11394,target=/posterior-mirror \
+    --mount=type=bind,source=install_posterior_chains.sh,target=/tmp/install_posterior_chains.sh \
+    cd config/arXiv_2507.11394 && bash /tmp/install_posterior_chains.sh
 
 # Preserve the installed library and Pythia's data at their embedded paths.
 RUN set -eu; \

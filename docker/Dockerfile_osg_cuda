@@ -29,7 +29,10 @@ RUN ulimit -s unlimited \
     && cmake --build build --parallel 4 \
     && cmake --install build
 
-RUN --mount=from=source_cache,target=/source-cache --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh install_datasets
+RUN --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh install_datasets
+RUN --mount=from=source_cache,target=/source-cache \
+    --mount=type=bind,source=install_posterior_chains.sh,target=/tmp/install_posterior_chains.sh \
+    cd config/arXiv_2507.11394 && bash /tmp/install_posterior_chains.sh
 RUN --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh prepare_runtime
 
 FROM opensciencegrid/software-base:23-el9-release AS runtime

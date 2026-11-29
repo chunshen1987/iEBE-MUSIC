@@ -25,12 +25,15 @@ compressed OCI layers. [OSG size measurements](../docs/2026-11-29-osg-image-size
 The Ubuntu runtime uses Ubuntu 22.04.
 The tested Linux/amd64 image had 514 MB of compressed OCI layers. [Size measurements and runtime checks](../docs/2026-11-29-ubuntu-cpu-image-size.md)
 
-For cached downloads in the Ubuntu CPU or either OSG build, add
-`--build-context source_cache=/path/to/cache`.
-The optional context accepts Git mirrors under `github/` that match the
-GitHub URL paths, including the `.git` suffix where used. Place
-`posterior_chains.tar.gz` at the root of that context. The builder checks the
-pinned revisions and the published archive checksum. [Docker named contexts](https://docs.docker.com/build/concepts/context/#named-contexts)
+To supply a cached posterior-chain archive to any build, place
+`posterior_chains.tar.gz` at the root of a directory and add
+`--build-context source_cache=/path/to/cache`. Without a cached archive,
+the builder tries the Zenodo API and then the record download URL. It
+verifies the published checksum in either case. If both downloads fail,
+the Ubuntu builds use the three SHA-256-verified chain files from a pinned
+OSG image. That image is a build-time data source. The Ubuntu CPU and OSG
+builds also accept Git mirrors under `github/` in the named context. Mirror
+the GitHub URL paths, including the `.git` suffix where used. [Docker named contexts](https://docs.docker.com/build/concepts/context/#named-contexts)
 
 ### Build and run the CUDA images
 
