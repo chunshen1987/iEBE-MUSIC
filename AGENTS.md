@@ -28,6 +28,7 @@ iEBE-MUSIC is a theoretical and computational nuclear physics framework for even
 ## Investigation reports
 
 - Save a Markdown summary of every investigation under `docs/` before closing the task. Use a descriptive filename such as `docs/YYYY-MM-DD-short-topic.md`. Update the existing report when continuing the same investigation.
+- Update `docs/README.md` in the same change whenever a Markdown note under `docs/` is added, materially revised, renamed, or removed. Keep one short summary and relative link per note.
 - Include the scope, main findings, source paths or references, checks performed, and remaining uncertainties. Include reproduction details and scientific provenance when relevant. Distinguish demonstrated results from code-reading inferences and proposed changes.
 - Link the report in the final response. Keep large event outputs and temporary fixtures out of the repository.
 

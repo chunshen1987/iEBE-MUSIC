@@ -1,0 +1,20 @@
+# iEBE-MUSIC notes
+
+Each note records the changes, checks, and limitations for a specific investigation. Add or refresh its entry here whenever you add or update a note.
+
+## Initial conditions and hadronic transport
+
+- The 3D-Glauber update saves and reloads the minimum-bias `Nstrings` calibration. A fixed-seed p+p check verified cold-run agreement with the previous build and reproducibility when reusing the table. [3D-Glauber minimum-bias table update](2026-11-28-3d-glauber-cache-update.md)
+- iSS batches samples before running UrQMD or SMASH and uses an event-local random stream. This can change individual fixed-seed events across iSS revisions. Generated workers verified the binary record layout for both backends. [iSS batched transport update](2026-11-28-iss-batched-transport-update.md)
+- The default iSS build links both SMASH and UrQMD. The note records dependencies, SMASH selection through `control_dict`, the warning and switch from MUSIC EOS 9 to EOS 91, and a binary-output p+p smoke test. [iSS build with SMASH and UrQMD](2026-11-28-iss-smash-build.md)
+- In-memory UrQMD sends iSS particle output directly to the analysis toolkit. The note covers binary and gzip reader modes, per-worker iteration counts, first-sample moves, and fixed-seed executable checks. [In-memory UrQMD through iSS](2026-11-28-iss-urqmd-workflow.md)
+
+## Job generation and event execution
+
+- Job generation stages complete native and container campaigns before publishing them. The note covers effective parameter validation, scheduler task counts, launcher failures, HDF5 collection, and why progress output refers to staging. [Native and container job generation](2026-11-27-job-generation.md)
+- The event-driver review traces fixes for checkpoint event identity, initial-condition staging, failed-stage detection, and HDF5 packaging on restart. It records the baseline reproductions and stub-based workflow regressions. [Hydro and UrQMD workflow review](2026-11-27-hydro-urqmd-driver-review.md)
+
+## Container builds
+
+- Docker publish workflows pass the triggering branch or tag through `IEBE_MUSIC_REF`. Each Dockerfile declares the argument, and local builds supply an explicit value. [Docker build argument scope](2026-11-28-docker-build-argument-scope.md)
+- The CUDA container note covers the CPU and CUDA variants for Ubuntu and OSG EL9, MUSIC GPU architecture selection, and checks for build and runtime support. [CUDA support in the iEBE-MUSIC Docker images](2026-11-27-cuda-container.md)
