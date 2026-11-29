@@ -4,6 +4,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Initial conditions and hadronic transport
 
+- The default iSS build enables microcanonical Cooper–Frye sampling alongside UrQMD and SMASH. The note records the new job parameters and fixed-seed conservation and transport checks. [iSS microcanonical sampling revision](2026-11-29-iss-microcanonical-revision.md)
 - 3D-Glauber reselects parton pairs to keep string endpoints ordered, and iSS raises the transport batch target to 50,000 particles. The note records fixed-seed string checks and the updated workflow handoff. [3D-Glauber endpoint ordering and iSS batch size](2026-11-28-glauber-endpoints-and-iss-batch-size.md)
 - The 3D-Glauber update saves and reloads the minimum-bias `Nstrings` calibration. A fixed-seed p+p check verified cold-run agreement with the previous build and reproducibility when reusing the table. [3D-Glauber minimum-bias table update](2026-11-28-3d-glauber-cache-update.md)
 - MUSIC supports asymmetric transverse bounds and keeps point counts fixed during BeastMode edge growth. The note records resize checks and the freeze-out handoff to iSS. [MUSIC transverse grid update](2026-11-28-music-transverse-grid-update.md)

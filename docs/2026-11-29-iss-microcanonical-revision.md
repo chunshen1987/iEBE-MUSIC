@@ -1,0 +1,12 @@
+# iSS microcanonical sampling revision
+
+The package downloader pins iSS to `af231e10b550e5808950bf7f0552f27f60d1b20d`, up from `82eef5a248f91e09c2056616bc28fe872682438b`. The default iSS build enables the new microcanonical Cooper–Frye sampler alongside SMASH and UrQMD. Generated jobs keep `MC_sampling = 4`. Set `iss_dict['MC_sampling'] = 5` in a job's parameter file to select the microcanonical sampler. [Package pins](../codes/get_code_packages.sh) · [Build script](../codes/compile_code_packages.sh) · [Upstream sampler documentation](https://github.com/chunshen1987/iSS/blob/af231e10b550e5808950bf7f0552f27f60d1b20d/doc/microcanonical_sampling.md)
+
+The master `iss_dict` supplies the upstream defaults for target rest-frame patch energy (`10.0` GeV), maximum pole mass (`2.5` GeV), minimum warmup steps per patch (`1000000`), minimum steps per patch between events (`500`), and maximum spacetime rapidity bin width for 2+1D hydro (`0.4`). All five settings are written to generated iSS inputs. [Master parameter dictionary](../config/parameters_dict_master.py)
+
+## Validation
+
+- Fetched the exact SHA with a shallow fetch from the local upstream iSS repository and verified the contents of all 371 upstream files against the refreshed local package. The package download script passed `bash -n`, and the framework suite passed 30 tests and 28 subtests with `python3 -m pytest -q`.
+- Ran `generate_jobs.py` for two seed-1729 temporary jobs and checked the generated `UrQMDev_0/iSS/iSS_parameters.dat` files. The first contained all five upstream defaults and `MC_sampling = 4`. The second selected mode 5 and passed through a fractional patch energy of 18.25 GeV and 1250 warmup steps.
+- Rebuilt and installed local iSS using the compile script's CMake options with CMake 4.2.3 and GNU C++ and Fortran 15.2.0. Reused the installed SMASH dependencies and local UrQMD sources. CMake fetched the microcanonical dependency at `a14d61e54614f92bfdc89674e74655bf120d11d6` through a local Git mirror.
+- All five tests passed in the combined build with `ctest --test-dir codes/iSS_code/build --output-on-failure -j 3`. The seed-1729 microcanonical pion regression checked same-seed binary reproducibility, net electric charge, and each component of four-momentum against the equilibrium fixture within `3e-5` GeV for 3+1D and boost-invariant surfaces. It also streamed three mode-5 events through each linked afterburner. The tests exercised the iSS and transport handoff on the upstream fixture. The generated-job check covered parameter output.

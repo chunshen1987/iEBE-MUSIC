@@ -504,13 +504,22 @@ iss_dict = {
     'polarizationRapType': 1,  # 0: rapidity; 1: pseudorapidity; 2: both
     'randomSeed': -1,  # If <0, use system clock.
     'calculate_vn': 0,  # 1/0: whether to calculate the 
-    'MC_sampling': 4,  # 0/1/2/3: whether to perform Monte-Carlo sampling
+    'MC_sampling': 4,  # Monte-Carlo sampling mode
     # (not required for spectra calculation).
     # 0: No sampling.
     # 1: use dN_dxtdetady to sample.
     # 2: use dN_dxtdy to sample.
     # 3: use dN_pTdpTdphidy to sample
     #    (overwrites calculate_vn to be 1).
+    # 4: fast sampler (FSSW).
+    # 5: microcanonical Cooper-Frye sampler.
+    'microcanonical_patch_energy': 10.0,  # rest-frame energy per patch (GeV)
+    'microcanonical_max_mass': 2.5,  # upper pole mass limit (GeV)
+    # Minimum Markov steps per patch before sampling and between events.
+    'microcanonical_warmup_steps': 1000000,
+    'microcanonical_steps_between_events': 500,
+    # Maximum spacetime rapidity bin width over eta_s_LB to eta_s_RB for 2+1D.
+    'microcanonical_delta_eta': 0.4,
     'sample_upto_desired_particle_number':
         0,  # 1: flag to run sampling until desired
     # particle numbers is reached
