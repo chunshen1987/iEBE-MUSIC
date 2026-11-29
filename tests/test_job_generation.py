@@ -219,6 +219,37 @@ class JobGenerationTests(TestCase):
         hydro = self.work / "event_0/MUSIC/music_input_mode_2"
         self.assertIn("EOS_to_use  14\n", hydro.read_text())
 
+    def test_microcanonical_sampling_uses_fixed_repetitions(self):
+        original = self.parameters.read_text()
+        for mode, target, container in ((5, 1, False), (5, 1, True),
+                                        (5, 0, False), (4, 1, False)):
+            with self.subTest(mode=mode, target=target, container=container):
+                self.work = self.directory / f"job-{mode}-{target}-{container}"
+                self.parameters = self.work.with_suffix(".py")
+                self.parameters.write_text(
+                    original + f"iss_dict.update(MC_sampling={mode}, "
+                    f"sample_upto_desired_particle_number={target}, "
+                    "number_of_repeated_sampling=23)\n")
+                result = self.generate(container=container)
+                self.assert_exit(result, 0)
+                warning = ("Microcanonical sampling does not yet support "
+                           "sample_upto_desired_particle_number = 1")
+                if mode == 5 and target == 1:
+                    self.assertIn(warning, result.stderr)
+                    self.assertIn("number_of_repeated_sampling = 23",
+                                  result.stderr)
+                else:
+                    self.assertNotIn(warning, result.stderr)
+                if not container:
+                    sampler = (self.work / "event_0/UrQMDev_0/iSS/"
+                               "iSS_parameters.dat").read_text()
+                    self.assertIn(f"MC_sampling = {mode}\n", sampler)
+                    expected_target = 0 if mode == 5 else target
+                    self.assertIn("sample_upto_desired_particle_number = "
+                                  f"{expected_target}\n", sampler)
+                    self.assertIn("number_of_repeated_sampling = 23\n",
+                                  sampler)
+
     def test_invalid_output_formats_publish_no_jobs(self):
         original = self.parameters.read_text()
         settings = (("use_gzip_format=1", "Multiple iSS output formats"),

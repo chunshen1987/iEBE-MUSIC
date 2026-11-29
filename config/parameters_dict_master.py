@@ -1009,6 +1009,15 @@ def configure_afterburner():
             and iss_dict[f'{afterburner}_seed'] == -1):
         # Both transports require a positive inherited seed.
         iss_dict['randomSeed'] = 1
+    if (iss_dict['MC_sampling'] == 5
+            and iss_dict['sample_upto_desired_particle_number'] == 1):
+        iss_dict['sample_upto_desired_particle_number'] = 0
+        repetitions = iss_dict['number_of_repeated_sampling']
+        print("Warning: Microcanonical sampling does not yet support "
+              "sample_upto_desired_particle_number = 1. "
+              "Setting sample_upto_desired_particle_number = 0 and using "
+              f"number_of_repeated_sampling = {repetitions}.",
+              file=sys.stderr)
     hadronic_afterburner_toolkit_dict['read_in_mode'] = read_modes[enabled[0]]
 
 
