@@ -507,9 +507,9 @@ iss_dict = {
     'MC_sampling': 4,  # Monte-Carlo sampling mode
     # (not required for spectra calculation).
     # 0: No sampling.
-    # 1: use dN_dxtdetady to sample.
+    # 1: use dN_dxtdetady to sample on boost-invariant surfaces.
     # 2: use dN_dxtdy to sample.
-    # 3: use dN_pTdpTdphidy to sample
+    # 3: use dN_pTdpTdphidy to sample on boost-invariant surfaces
     #    (overwrites calculate_vn to be 1).
     # 4: fast sampler (FSSW).
     # 5: microcanonical Cooper-Frye sampler.

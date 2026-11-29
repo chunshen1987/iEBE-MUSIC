@@ -4,6 +4,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Initial conditions and hadronic transport
 
+- iSS now rejects sampling mode 1 on 3+1D surfaces. The note covers the surface check, related sampler review fixes, and validation. [iSS sampler review update](2026-11-29-iss-sampling-review-update.md)
 - iSS writes last interaction points in in-memory transport output and fetches its pinned UrQMD sources from GitHub. The note records the reader compatibility and transport checks. [iSS last interaction points](2026-11-29-iss-last-interaction-points.md)
 - The default iSS build enables microcanonical Cooper–Frye sampling alongside UrQMD and SMASH. The note covers the job parameters, the warning and switch to fixed repetitions, and conservation and transport checks. [iSS microcanonical sampling revision](2026-11-29-iss-microcanonical-revision.md)
 - 3D-Glauber reselects parton pairs to keep string endpoints ordered, and iSS raises the transport batch target to 50,000 particles. The note records fixed-seed string checks and the updated workflow handoff. [3D-Glauber endpoint ordering and iSS batch size](2026-11-28-glauber-endpoints-and-iss-batch-size.md)
