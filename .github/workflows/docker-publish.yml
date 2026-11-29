@@ -18,9 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: osg
+          - variant: osg-CPU
             dockerfile: Dockerfile_osg
-          - variant: ubuntu
+          - variant: ubuntu-CPU
             dockerfile: Dockerfile_ubuntu
           - variant: osg-cuda
             dockerfile: Dockerfile_osg_cuda
@@ -48,7 +48,6 @@ jobs:
             IEBE_MUSIC_REF=${{ github.ref_name }}
           tags: |
             ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ github.ref_name }}
-            ${{ matrix.variant == 'osg' && format('{0}:{1}', env.IMAGE_NAME, github.ref_name) || '' }}
 
       - name: Image digest
         run: echo ${{ steps.docker_build.outputs.digest }}
