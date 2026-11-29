@@ -4,11 +4,14 @@ Docker is a software tool that allows one to deploy an application in a portable
 
 ### Build the CPU images
 
-Run these commands from the repository root.
+Run these commands from the repository root. Replace `dev` with the branch or
+tag to build.
 
 ```bash
-docker build -f docker/Dockerfile_osg -t iebe-music:osg-local docker
-docker build -f docker/Dockerfile_ubuntu -t iebe-music:ubuntu-local docker
+docker build --build-arg IEBE_MUSIC_REF=dev \
+    -f docker/Dockerfile_osg -t iebe-music:osg-local docker
+docker build --build-arg IEBE_MUSIC_REF=dev \
+    -f docker/Dockerfile_ubuntu -t iebe-music:ubuntu-local docker
 ```
 
 Run a published CPU image with `docker run --rm -it chunshen1987/iebe-music:osg-dev`.
@@ -21,8 +24,10 @@ Both include `nvcc`, CUDA headers, and libraries such as cuBLAS and cuFFT.
 [NVIDIA RHEL 9 packages](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/) · [NVIDIA CUDA images](https://gitlab.com/nvidia/container-images/cuda/blob/master/doc/supported-tags.md)
 
 ```bash
-docker build -f docker/Dockerfile_osg_cuda -t iebe-music:osg-cuda-local docker
-docker build -f docker/Dockerfile_ubuntu_cuda -t iebe-music:ubuntu-cuda-local docker
+docker build --build-arg IEBE_MUSIC_REF=dev \
+    -f docker/Dockerfile_osg_cuda -t iebe-music:osg-cuda-local docker
+docker build --build-arg IEBE_MUSIC_REF=dev \
+    -f docker/Dockerfile_ubuntu_cuda -t iebe-music:ubuntu-cuda-local docker
 ```
 
 The EL9 CUDA file accepts `CUDA_TOOLKIT_VERSION` to select a CUDA package series,
@@ -52,8 +57,8 @@ docker run --rm -it --gpus all \
 
 ### Source branch
 
-Local builds of all four variants use the GitHub branch `devGPU` by default.
-Pass `--build-arg IEBE_MUSIC_REF=<branch-or-tag>` to build a different ref.
+Local builds of all four variants require
+`--build-arg IEBE_MUSIC_REF=<branch-or-tag>`.
 GitHub Actions builds the branch or tag that triggered the run.
 
 ### Published tags

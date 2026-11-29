@@ -8,12 +8,13 @@ portable environment. A docker "image" can be created for the application,
 allowing any user to run a docker "container" from this image.
 
 1. Build a new Docker image
-We can build a docker image for the iEBE-MUSIC package using the following
-command,
+Pass the branch or tag to build as ``IEBE_MUSIC_REF``. This example builds
+the ``dev`` branch.
 
 .. code-block:: bash
 
-    docker build -f docker/Dockerfile_osg -t iebe-music:osg-local docker
+    docker build --build-arg IEBE_MUSIC_REF=dev \
+        -f docker/Dockerfile_osg -t iebe-music:osg-local docker
 
 2. Run iEBE-MUSIC
 The docker container has ready compiled all the software packages for iEBE-MUSIC.
