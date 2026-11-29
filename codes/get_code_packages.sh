@@ -17,7 +17,7 @@ get_pinned() {
 
 # download 3DMCGlauber
 get_pinned https://github.com/chunshen1987/3dMCGlauber \
-    d57afac1a5a3382779f0e48c10628d0e7d3cdacf 3dMCGlauber_code
+    c58436845eb8fec98d6d4166b1dd8bd12964f63b 3dMCGlauber_code
 
 # download IPGlasma (devel branch)
 get_pinned https://github.com/schenke/ipglasma \
@@ -33,7 +33,7 @@ get_pinned https://github.com/MUSIC-fluid/MUSIC \
 
 # download iSS particle sampler with in-memory UrQMD and SMASH transport
 get_pinned https://github.com/chunshen1987/iSS \
-    3e093cd4ce6a8ab82ae2fe6bcd3d494e6a754d6f iSS_code
+    82eef5a248f91e09c2056616bc28fe872682438b iSS_code
 
 # download photonEmission wrapper
 get_pinned https://github.com/chunshen1987/photonEmission_hydroInterface \
