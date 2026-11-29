@@ -4,7 +4,9 @@
 - **Baseline revision** `160c513`
 - **Scope** Provide separate CPU and CUDA images for Open Science Grid EL9 and Ubuntu. [Build and run instructions](../docker/README.md)
 
-The CPU definitions use the original bases and install steps. The original EL9 file is now `Dockerfile_osg`. Each dedicated CUDA Dockerfile builds with CUDA enabled by default.
+This note records the original container rollout. The standard Ubuntu CPU and CUDA Dockerfiles now build slim runtime images. For Ubuntu CUDA, run the `nvcc` checks below in the `builder` stage. [Current Ubuntu CPU build](2026-11-29-ubuntu-cpu-image-size.md) · [Current Ubuntu CUDA build](2026-11-29-cuda-image-size.md)
+
+The CPU definitions used the original bases and install steps at the time of the rollout. The original EL9 file is now `Dockerfile_osg`. Each dedicated CUDA Dockerfile builds with CUDA enabled by default.
 
 | Build | Dockerfile | Published tag |
 | --- | --- | --- |

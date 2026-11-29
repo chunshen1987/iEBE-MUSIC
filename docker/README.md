@@ -4,47 +4,60 @@ Docker is a software tool that allows one to deploy an application in a portable
 
 ### Build the CPU images
 
-Run these commands from the repository root. Replace `dev` with the branch or
-tag to build.
+Run these commands from the repository root. Replace `devGPU` with the branch
+or tag to build.
 
 ```bash
-docker build --build-arg IEBE_MUSIC_REF=dev \
+docker build --build-arg IEBE_MUSIC_REF=devGPU \
     -f docker/Dockerfile_osg -t iebe-music:osg-local docker
-docker build --build-arg IEBE_MUSIC_REF=dev \
+docker build --build-arg IEBE_MUSIC_REF=devGPU \
     -f docker/Dockerfile_ubuntu -t iebe-music:ubuntu-local docker
 ```
 
-Run a published CPU image with `docker run --rm -it chunshen1987/iebe-music:osg-dev`.
+Run a published CPU image with `docker run --rm -it chunshen1987/iebe-music:osg-CPU-devGPU`.
+
+The slim build compiles the framework in an Ubuntu 22.04 builder stage and
+copies the executables, Python environment, and data into an Ubuntu 22.04
+runtime stage. It includes both iSS afterburners and their runtime data.
+The tested Linux/amd64 image had 514 MB of compressed OCI layers. [Size measurements and runtime checks](../docs/2026-11-29-ubuntu-cpu-image-size.md)
+
+For cached downloads, add `--build-context source_cache=/path/to/cache`.
+The optional context accepts Git mirrors under `github/` that match the
+GitHub URL paths, including the `.git` suffix where used. Place
+`posterior_chains.tar.gz` at the root of that context. The builder checks the
+pinned revisions and the published archive checksum. [Docker named contexts](https://docs.docker.com/build/concepts/context/#named-contexts)
 
 ### Build and run the CUDA images
 
 The OSG EL9 CUDA build uses NVIDIA's RHEL 9 repository for CUDA 12.8.
-The Ubuntu CUDA build uses NVIDIA's CUDA 12.8.2 development base.
-Both include `nvcc`, CUDA headers, and libraries such as cuBLAS and cuFFT.
-[NVIDIA RHEL 9 packages](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/) · [NVIDIA CUDA images](https://gitlab.com/nvidia/container-images/cuda/blob/master/doc/supported-tags.md)
+The slim Ubuntu CUDA build compiles MUSIC in NVIDIA's CUDA 12.8.2 development
+image and ships it in the matching Ubuntu 22.04 `base` image. The tested
+Linux/amd64 runtime image had 533 MB of compressed OCI layers. [NVIDIA RHEL 9 packages](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/) · [Size measurements and runtime checks](../docs/2026-11-29-cuda-image-size.md)
 
 ```bash
-docker build --build-arg IEBE_MUSIC_REF=dev \
+docker build --build-arg IEBE_MUSIC_REF=devGPU \
     -f docker/Dockerfile_osg_cuda -t iebe-music:osg-cuda-local docker
-docker build --build-arg IEBE_MUSIC_REF=dev \
+docker build --build-arg IEBE_MUSIC_REF=devGPU \
     -f docker/Dockerfile_ubuntu_cuda -t iebe-music:ubuntu-cuda-local docker
 ```
 
 The EL9 CUDA file accepts `CUDA_TOOLKIT_VERSION` to select a CUDA package series,
-such as `12-8`. The Ubuntu CUDA file accepts `CUDA_BASE_IMAGE` to select a CUDA
-development image based on Ubuntu 22.04.
+such as `12-8`. The Ubuntu CUDA file accepts `CUDA_VERSION` for both stages and
+`CUDAARCHS` for the MUSIC architectures. If you override `CUDA_BASE_IMAGE` with a
+custom Ubuntu 22.04 development image, set `CUDA_VERSION` to its matching release.
+Use `--target builder` to check `nvcc` in the Ubuntu build stage.
 
 The host needs a CUDA-capable NVIDIA GPU, a compatible NVIDIA driver, and
-Docker configured with the NVIDIA Container Toolkit. Check that the image
-has the compiler and that Docker can expose the GPU. [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/sample-workload.html)
+Docker configured with the NVIDIA Container Toolkit. Check the OSG compiler
+and verify that Docker can expose the GPU to the Ubuntu runtime. [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/sample-workload.html)
 
 ```bash
 docker run --rm iebe-music:osg-cuda-local nvcc --version
-docker run --rm --gpus all iebe-music:osg-cuda-local nvidia-smi
+docker run --rm --gpus all iebe-music:ubuntu-cuda-local nvidia-smi
 ```
 
 Launch a shell with GPU access and the current directory mounted as `/work`
-to build or run your CUDA code. The CUDA images build MUSIC for NVIDIA V100
+to run MUSIC. The CUDA images build MUSIC for NVIDIA V100
 (compute capability 7.0) and A100 (8.0) by default.
 Set `music_dict["gpu_backend"] = 3` in your parameter file to use it.
 See the [investigation report](../docs/2026-11-27-cuda-container.md) for
@@ -52,28 +65,8 @@ architecture selection and a kernel smoke test.
 
 ```bash
 docker run --rm -it --gpus all \
-    --mount type=bind,src="$PWD",dst=/work -w /work iebe-music:osg-cuda-local bash
+    --mount type=bind,src="$PWD",dst=/work -w /work iebe-music:ubuntu-cuda-local bash
 ```
-
-### Build the slim Ubuntu CUDA image
-
-The multi-stage build uses CUDA 12.8.2 to compile MUSIC and ships it on
-NVIDIA's Ubuntu 22.04 `base` image with the shared CUDA runtime. The final
-image includes the generated-job runtime files and both iSS afterburners.
-`CUDA_VERSION` selects the version for both stages. `CUDAARCHS` selects the
-MUSIC architectures and defaults to `70;80`.
-
-```bash
-docker build --build-arg IEBE_MUSIC_REF=devGPU \
-    -f docker/Dockerfile_ubuntu_cuda_slim -t iebe-music:ubuntu-cuda-slim docker
-docker image inspect iebe-music:ubuntu-cuda-slim --format '{{.Size}}'
-```
-
-The inspect command reports Docker's local image size. The tested
-Linux/amd64 image had 533 MB of compressed OCI layers. To exercise the
-CUDA backend, run a generated MUSIC job inside the final image with
-`--gpus all` and `music_dict['gpu_backend'] = 3`. The `nvcc` smoke test
-uses the `builder` stage. [Size measurements and runtime checks](../docs/2026-11-29-cuda-image-size.md)
 
 ### Source branch
 
@@ -83,15 +76,15 @@ GitHub Actions builds the branch or tag that triggered the run.
 
 ### Published tags
 
-Each published branch or release ref has four variant tags. The OSG CPU
-image also gets the original unprefixed tag for existing workflows.
+Each published branch or release ref has four variant tags. The release OSG
+CPU image also gets the unprefixed release tag for existing workflows.
 
-| Dockerfile | Tag format | Example for `dev` |
+| Dockerfile | Branch tag | Release tag |
 | --- | --- | --- |
-| `Dockerfile_osg` | `osg-<ref>` | `osg-dev` |
-| `Dockerfile_ubuntu` | `ubuntu-<ref>` | `ubuntu-dev` |
-| `Dockerfile_osg_cuda` | `osg-cuda-<ref>` | `osg-cuda-dev` |
-| `Dockerfile_ubuntu_cuda` | `ubuntu-cuda-<ref>` | `ubuntu-cuda-dev` |
+| `Dockerfile_osg` | `osg-CPU-<branch>` | `osg-<tag>` |
+| `Dockerfile_ubuntu` | `ubuntu-CPU-<branch>` | `ubuntu-<tag>` |
+| `Dockerfile_osg_cuda` | `osg-cuda-<branch>` | `osg-cuda-<tag>` |
+| `Dockerfile_ubuntu_cuda` | `ubuntu-cuda-<branch>` | `ubuntu-cuda-<tag>` |
 
 ### Delete unused Docker images
 

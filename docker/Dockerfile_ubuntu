@@ -1,57 +1,99 @@
-FROM ubuntu:22.04
+FROM ubuntu:22.04 AS source_cache
+FROM ubuntu:22.04 AS builder
 
-MAINTAINER Chun Shen <chunshen@wayne.edu>
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates curl gcc g++ gfortran git libeigen3-dev libfftw3-dev \
+        libgsl-dev libhdf5-dev make patch pkg-config python3-pip python3-venv \
+        wget zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN export DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true && \
-    apt-get update && apt-get install -y --no-install-recommends \
-        curl \
-        g++ \
-        gcc \
-        gfortran \
-        git \
-        hdf5-tools \
-        libfftw3-dev \
-        libgsl-dev \
-        libhdf5-dev \
-        libeigen3-dev \
-        libz-dev \
-        make \
-        patch \
-        pkg-config \
-        python3 \
-        python3-pip \
-        time \
-        vim \
-        wget \
-        && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
+RUN python3 -m pip install --no-cache-dir cmake==3.31.6 \
+    && python3 -m venv /opt/iebe-python \
+    && /opt/iebe-python/bin/python -m pip install --no-cache-dir numpy h5py scipy
 
-# Install pre-reqs python packages
-RUN python3 -m pip install --upgrade pip && \
-    python3 -m pip install cmake==3.31.6 numpy h5py scipy
-
-ENV HOME /opt/
-
-# download and compile the iEBE-MUSIC framework
 ARG IEBE_MUSIC_REF
-RUN cd ${HOME} \
-&& git clone --depth=1 --branch "${IEBE_MUSIC_REF}" https://github.com/chunshen1987/iEBE-MUSIC \
-&& cd iEBE-MUSIC/codes \
-&& ./get_code_packages.sh \
-&& ./compile_code_packages.sh \
-&& cd ../EOS_database \
-&& bash download_EOSdatabase1D.sh \
-&& bash download_QGPViscositydatabase1D.sh \
-&& cd ../initialcondition_database \
-&& bash download_smoothTATB.sh \
-&& cd ../config/arXiv_2507.11394 \
-&& bash download_posteriorChains.sh \
-&& cd ../arXiv_2408.00537 \
-&& bash download_posteriorChain.sh
+WORKDIR /opt/iEBE-MUSIC
+# BuildKit can supply read-only mirrors of the pinned public source repositories.
+RUN --mount=from=source_cache,target=/source-cache set -eu; \
+    git config --global http.version HTTP/1.1; \
+    if [ -d /source-cache/github ]; then \
+        git config --global url.file:///source-cache/github/.insteadOf https://github.com/; \
+        git config --global protocol.file.allow always; \
+    fi; \
+    test -n "${IEBE_MUSIC_REF}"; \
+    git clone --depth=1 --branch "${IEBE_MUSIC_REF}" https://github.com/chunshen1987/iEBE-MUSIC .; \
+    cd codes; \
+    ./get_code_packages.sh
 
-ENV PYTHONIOENCODING utf-8
+RUN --mount=from=source_cache,target=/source-cache cd codes && ./compile_code_packages.sh
 
-WORKDIR ${HOME}/iEBE-MUSIC
+RUN cd EOS_database \
+    && bash download_EOSdatabase1D.sh \
+    && bash download_QGPViscositydatabase1D.sh \
+    && cd ../initialcondition_database \
+    && bash download_smoothTATB.sh \
+    && cd ../config/arXiv_2408.00537 \
+    && bash download_posteriorChain.sh
 
-CMD /bin/bash
+# Verify the published archive before installing the three posterior chains.
+RUN --mount=from=source_cache,target=/source-cache set -eu; \
+    cd config/arXiv_2507.11394; \
+    archive=$(mktemp); \
+    if [ -f /source-cache/posterior_chains.tar.gz ]; then \
+        cp /source-cache/posterior_chains.tar.gz "$archive"; \
+    else \
+        curl --fail --location --retry 3 --silent --show-error \
+            'https://zenodo.org/records/15920131/files/posterior_chains.tar.gz?download=1' \
+            --output "$archive"; \
+    fi; \
+    printf 'b1f8efca2f73cb7a0b5233fe69dedc79  %s\n' "$archive" | md5sum -c -; \
+    tar -xzf "$archive"; \
+    for model in Posterior1 Posterior2 Posterior3; do \
+        test -s "PosteriorChains/$model/posteriorChain.pkl"; \
+        mv "PosteriorChains/$model/posteriorChain.pkl" "$model/"; \
+    done; \
+    rm -r "$archive" PosteriorChains
+
+# Preserve the installed library and Pythia's data at their embedded paths.
+RUN set -eu; \
+    saved=$(mktemp -d); \
+    deps=codes/iSS_code/build/_deps/iss-smash; \
+    cp -a --parents "$deps"/install/*/lib/libsmash.so* \
+        "$deps"/pythia*/share/Pythia8/xmldoc \
+        "$deps"/pythia*/share/Pythia8/tunes \
+        "$deps"/pythia*/share/Pythia8/pdfdata "$saved/"; \
+    find codes -mindepth 2 -maxdepth 2 -type d -name build -prune -exec rm -rf {} +; \
+    cp -a "$saved/codes/." codes/; \
+    rm -rf "$saved"
+
+FROM ubuntu:22.04 AS runtime
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates curl git hdf5-tools libfftw3-double3 libgfortran5 \
+        libgomp1 libgsl27 libstdc++6 python3 time wget zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /opt/iebe-python /opt/iebe-python
+COPY --from=builder /opt/iEBE-MUSIC /opt/iEBE-MUSIC
+
+ENV HOME=/opt \
+    PATH=/opt/iebe-python/bin:${PATH} \
+    PYTHONIOENCODING=utf-8
+WORKDIR /opt/iEBE-MUSIC
+
+RUN set -eu; \
+    for binary in codes/3dMCGlauber_code/3dMCGlb.e codes/ipglasma_code/ipglasma \
+        codes/kompost_code/KoMPoST.exe codes/MUSIC_code/MUSIChydro \
+        codes/photonEmission_hydroInterface_code/hydro_photonEmission.e \
+        codes/iSS_code/iSS.e codes/hadronic_afterburner_toolkit_code/hadronic_afterburner_tools.e; do \
+        libraries=$(ldd "$binary"); \
+        if printf '%s\n' "$libraries" | grep -F 'not found'; then \
+            echo "Missing runtime library for $binary" >&2; exit 1; \
+        fi; \
+    done; \
+    if ldd codes/MUSIC_code/MUSIChydro | grep -E 'libcudart|libcuda\.so'; then \
+        echo 'Unexpected CUDA dependency in the CPU image' >&2; exit 1; \
+    fi; \
+    python3 -c 'import h5py, numpy, scipy'
+
+CMD ["/bin/bash"]
