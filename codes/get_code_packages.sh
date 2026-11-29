@@ -33,7 +33,7 @@ get_pinned https://github.com/MUSIC-fluid/MUSIC \
 
 # download iSS particle sampler with in-memory UrQMD and SMASH transport
 get_pinned https://github.com/chunshen1987/iSS \
-    af231e10b550e5808950bf7f0552f27f60d1b20d iSS_code
+    b32b210ab263122187f6452b8bcbe367806624a5 iSS_code
 
 # download photonEmission wrapper
 get_pinned https://github.com/chunshen1987/photonEmission_hydroInterface \
