@@ -16,12 +16,17 @@ docker build --build-arg IEBE_MUSIC_REF=devGPU \
 
 Run a published CPU image with `docker run --rm -it chunshen1987/iebe-music:osg-CPU-devGPU`.
 
-The slim build compiles the framework in an Ubuntu 22.04 builder stage and
-copies the executables, Python environment, and data into an Ubuntu 22.04
-runtime stage. It includes both iSS afterburners and their runtime data.
+The CPU builds compile the framework in a builder stage and copy the
+executables, Python environment, and data into a runtime stage. Both include
+the iSS afterburners and their runtime data. The OSG runtime uses the OSG EL9
+base and includes Open MPI. The tested Linux/amd64 image had 827 MB of
+compressed OCI layers. [OSG size measurements](../docs/2026-11-29-osg-image-size.md)
+
+The Ubuntu runtime uses Ubuntu 22.04.
 The tested Linux/amd64 image had 514 MB of compressed OCI layers. [Size measurements and runtime checks](../docs/2026-11-29-ubuntu-cpu-image-size.md)
 
-For cached downloads, add `--build-context source_cache=/path/to/cache`.
+For cached downloads in the Ubuntu CPU or either OSG build, add
+`--build-context source_cache=/path/to/cache`.
 The optional context accepts Git mirrors under `github/` that match the
 GitHub URL paths, including the `.git` suffix where used. Place
 `posterior_chains.tar.gz` at the root of that context. The builder checks the
@@ -29,7 +34,11 @@ pinned revisions and the published archive checksum. [Docker named contexts](htt
 
 ### Build and run the CUDA images
 
-The OSG EL9 CUDA build uses NVIDIA's RHEL 9 repository for CUDA 12.8.
+The OSG EL9 CUDA build reuses the CPU build stage and recompiles MUSIC
+with CUDA 12.8 from NVIDIA's RHEL 9 repository. Its runtime includes Open MPI
+and the matching `cuda-cudart` package. The tested Linux/amd64 image had 846 MB
+of compressed OCI layers. [OSG size measurements](../docs/2026-11-29-osg-image-size.md)
+
 The slim Ubuntu CUDA build compiles MUSIC in NVIDIA's CUDA 12.8.2 development
 image and ships it in the matching Ubuntu 22.04 `base` image. The tested
 Linux/amd64 runtime image had 533 MB of compressed OCI layers. [NVIDIA RHEL 9 packages](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/) · [Size measurements and runtime checks](../docs/2026-11-29-cuda-image-size.md)
@@ -42,17 +51,18 @@ docker build --build-arg IEBE_MUSIC_REF=devGPU \
 ```
 
 The EL9 CUDA file accepts `CUDA_TOOLKIT_VERSION` to select a CUDA package series,
-such as `12-8`. The Ubuntu CUDA file accepts `CUDA_VERSION` for both stages and
-`CUDAARCHS` for the MUSIC architectures. If you override `CUDA_BASE_IMAGE` with a
-custom Ubuntu 22.04 development image, set `CUDA_VERSION` to its matching release.
-Use `--target builder` to check `nvcc` in the Ubuntu build stage.
+such as `12-8`. The Ubuntu CUDA file accepts `CUDA_VERSION` for both stages.
+Both accept `CUDAARCHS` for the MUSIC architectures. If you override
+`CUDA_BASE_IMAGE` with a custom Ubuntu 22.04 development image, set
+`CUDA_VERSION` to its matching release. To check `nvcc`, build with
+`--target cuda_builder` on OSG or `--target builder` on Ubuntu.
 
 The host needs a CUDA-capable NVIDIA GPU, a compatible NVIDIA driver, and
-Docker configured with the NVIDIA Container Toolkit. Check the OSG compiler
-and verify that Docker can expose the GPU to the Ubuntu runtime. [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/sample-workload.html)
+Docker configured with the NVIDIA Container Toolkit. Verify that Docker
+can expose the GPU to either runtime. [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/sample-workload.html)
 
 ```bash
-docker run --rm iebe-music:osg-cuda-local nvcc --version
+docker run --rm --gpus all iebe-music:osg-cuda-local nvidia-smi
 docker run --rm --gpus all iebe-music:ubuntu-cuda-local nvidia-smi
 ```
 

@@ -22,6 +22,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Container builds
 
+- The slim OSG EL9 images include Open MPI and measure 827 MB for CPU and 846 MB for CUDA. The report covers layer sizes, runtime packaging, and generated-event checks. [Slim OSG EL9 containers](2026-11-29-osg-image-size.md)
 - The standard Ubuntu CPU build measures 514 MB compressed, down from 954 MB, and retains both iSS afterburners. [Slim Ubuntu CPU Docker image](2026-11-29-ubuntu-cpu-image-size.md)
 - The standard Ubuntu CUDA build measures 533 MB compressed, down from 5.94 GB for the published development image. The note records the build and runtime checks. [CUDA Docker image size](2026-11-29-cuda-image-size.md)
 - Docker publish workflows pass the triggering branch or tag through `IEBE_MUSIC_REF`. Each Dockerfile declares the argument, and local builds supply an explicit value. [Docker build argument scope](2026-11-28-docker-build-argument-scope.md)
