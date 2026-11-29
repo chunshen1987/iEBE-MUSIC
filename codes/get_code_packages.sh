@@ -29,11 +29,11 @@ get_pinned https://github.com/chunshen1987/KoMPoST \
 
 # download MUSIC (gpu branch)
 get_pinned https://github.com/MUSIC-fluid/MUSIC \
-    e60244a39e5a984802a6dc81a2fea26a84bfe06b MUSIC_code
+    c95a313866cad8e42178bfde368319e1da1c0fcf MUSIC_code
 
 # download iSS particle sampler with in-memory UrQMD and SMASH transport
 get_pinned https://github.com/chunshen1987/iSS \
-    f405c4efd8d77533ab5bb46468d0bd795dc3ed4f iSS_code
+    3e093cd4ce6a8ab82ae2fe6bcd3d494e6a754d6f iSS_code
 
 # download photonEmission wrapper
 get_pinned https://github.com/chunshen1987/photonEmission_hydroInterface \
