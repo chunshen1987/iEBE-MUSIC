@@ -109,18 +109,22 @@ printf "Job is running on node: `/bin/hostname`\\n"
 printf "system kernel: `uname -r`\\n"
 printf "Job running as user: `/usr/bin/id`\\n"
 
+generator=/opt/iEBE-MUSIC/generate_jobs.py
+transport_flag=-n_transport
+# Older container images expose only the UrQMD-named flag.
+if [[ $("$generator" --help) != *--n_transport_per_hydro* ]]; then
+    transport_flag=-n_urqmd
+fi
+
+args=(-w playground -c OSG -par "$parafile" -id "$processId"
+      -n_th "$nthreads" "$transport_flag" "$nthreads" -n_hydro "$nHydroEvents"
+      -seed "$seed" --nocopy --continueFlag)
 """)
     if para_dict_["bayesFlag"]:
-        script.write("""bayesFile=$6
-
-/opt/iEBE-MUSIC/generate_jobs.py -w playground -c OSG -par ${parafile} -id ${processId} -n_th ${nthreads} -n_urqmd ${nthreads} -n_hydro ${nHydroEvents} -seed ${seed} -b ${bayesFile} --nocopy --continueFlag
-""")
-    else:
-        script.write("""
-/opt/iEBE-MUSIC/generate_jobs.py -w playground -c OSG -par ${parafile} -id ${processId} -n_th ${nthreads} -n_urqmd ${nthreads} -n_hydro ${nHydroEvents} -seed ${seed} --nocopy --continueFlag
-""")
-
+        script.write('args+=(-b "$6")\n')
     script.write("""
+"$generator" "${args[@]}"
+
 checkpoint="EVENT_RESULTS_${processId}.tar.gz"
 if [ -f "$checkpoint" ]; then
     mv -- "$checkpoint" playground/event_0/

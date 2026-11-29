@@ -46,9 +46,9 @@ def print_usage():
     """This function prints out help messages"""
     print("\U0001F3B6  " + "Usage: {} ".format(sys.argv[0])
           + "initial_condition_type initial_condition_database "
-          + "n_hydro_events hydro_event_id n_UrQMD n_threads "
+          + "n_hydro_events hydro_event_id n_transport n_threads "
           + "save_ipglasma_flag save_kompost_flag save_hydro_flag "
-          + "save_urqmd_flag seed_add compute_polarization_flag "
+          + "save_transport_flag seed_add compute_polarization_flag "
           + "compute_photons_flag enableCheckPoint afterburner_type "
           + "[kompost_output_tag]")
 
@@ -374,9 +374,9 @@ def hydro_surface_file(folder):
     return None
 
 
-def prepare_surface_files_for_urqmd(final_results_folder, hydro_folder_name,
-                                    n_urqmd):
-    """This function prepares hydro surface for hadronic casade"""
+def prepare_surface_files_for_transport(final_results_folder,
+                                        hydro_folder_name, n_transport):
+    """Stage the hydro surface and inputs for each worker."""
     surface_file = hydro_surface_file(
         path.join(final_results_folder, hydro_folder_name))
     if surface_file is None:
@@ -386,8 +386,8 @@ def prepare_surface_files_for_urqmd(final_results_folder, hydro_folder_name,
     spectatorFile = ""
     if spectatorFileList != []:
         spectatorFile = spectatorFileList[0]
-    for iev in range(n_urqmd):
-        hydro_surface_folder = "UrQMDev_{0:d}/hydro_event".format(iev)
+    for iev in range(n_transport):
+        hydro_surface_folder = "Trasport_ev_{0:d}/hydro_event".format(iev)
         if path.exists(hydro_surface_folder):
             shutil.rmtree(hydro_surface_folder)
         Path(hydro_surface_folder).mkdir()
@@ -402,13 +402,13 @@ def prepare_surface_files_for_urqmd(final_results_folder, hydro_folder_name,
     return True
 
 
-def run_urqmd_event(event_id):
+def run_transport_event(event_id):
     """Return the exit status of a single afterburner worker."""
     return call(["bash", "./run_afterburner.sh", str(event_id)])
 
 
-def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
-                    startTime, checkPointFileName, particle_input):
+def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
+                        startTime, checkPointFileName, particle_input):
     """Publish the combined iSS samples after all workers succeed."""
     suffix = Path(particle_input).suffix
     results = Path(final_results_folder, f"particle_list_{event_id}{suffix}")
@@ -417,10 +417,10 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
         if not ((spin_results / STAGE_COMPLETE).is_file()
                 and has_stage_output(spin_results, SPIN_OUTPUT_PATTERNS)):
             shutil.rmtree(spin_results, ignore_errors=True)
-            local_spin = Path(f"UrQMDev_{n_urqmd}", "iSS", "results")
+            local_spin = Path(f"Trasport_ev_{n_transport}", "iSS", "results")
             shutil.rmtree(local_spin, ignore_errors=True)
             print(f"[{time.asctime()}] Running spin calculations ...", flush=True)
-            if (call(["bash", "./run_spinPol.sh", str(n_urqmd)]) != 0
+            if (call(["bash", "./run_spinPol.sh", str(n_transport)]) != 0
                     or not has_stage_output(local_spin, SPIN_OUTPUT_PATTERNS)):
                 return False, str(results)
             # The surface symlink is only needed while iSS runs.
@@ -443,14 +443,14 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
     print(f"[{time.asctime()}] Running iSS with {para_dict['afterburner_type']} ...",
           flush=True)
     worker_files = [
-        Path(f"UrQMDev_{iev}", "UrQMD_results", particle_input)
-        for iev in range(n_urqmd)
+        Path(f"Trasport_ev_{iev}", "transport_results", particle_input)
+        for iev in range(n_transport)
     ]
     for filename in worker_files:
         filename.unlink(missing_ok=True)
     # The workers spend their time in separate simulator processes.
-    with ThreadPoolExecutor(max_workers=n_urqmd) as pool:
-        statuses = list(pool.map(run_urqmd_event, range(n_urqmd)))
+    with ThreadPoolExecutor(max_workers=n_transport) as pool:
+        statuses = list(pool.map(run_transport_event, range(n_transport)))
 
     for iev, (status, filename) in enumerate(zip(statuses, worker_files)):
         if status != 0 or not nonempty_file(filename):
@@ -476,7 +476,7 @@ def run_urqmd_shell(n_urqmd, final_results_folder, event_id, para_dict,
     return True, str(results)
 
 
-def run_spvn_analysis(urqmd_file_path, n_threads, final_results_folder,
+def run_spvn_analysis(particle_file_path, n_threads, final_results_folder,
                       event_id, particle_input):
     """Run the analysis and publish its directory only on success."""
     results = Path(final_results_folder, f"spvn_results_{event_id}")
@@ -484,7 +484,7 @@ def run_spvn_analysis(urqmd_file_path, n_threads, final_results_folder,
     shutil.rmtree(spvn_folder, ignore_errors=True)
     spvn_folder.mkdir()
     particle_link = spvn_folder / particle_input
-    stage_input_link(urqmd_file_path, particle_link)
+    stage_input_link(particle_file_path, particle_link)
 
     print(f"\U0001F3CD  [{time.asctime()}] Running spvn analysis ...", flush=True)
     if call(["bash", "./run_analysis_spvn.sh"]) != 0:
@@ -649,7 +649,7 @@ def zip_results_into_hdf5(final_results_folder, event_id, para_dict):
 
 def remove_unwanted_outputs(final_results_folder, event_id, para_dict):
     """
-        This function removes all hydro surface file and UrQMD results
+        This function removes all hydro surfaces and transport results
         if they are unwanted to save space
 
     """
@@ -673,7 +673,7 @@ def remove_unwanted_outputs(final_results_folder, event_id, para_dict):
                                "spin_results_{}".format(event_id))
         shutil.rmtree(spinfolder, ignore_errors=True)
 
-    if not para_dict["save_urqmd"]:
+    if not para_dict["save_transport"]:
         remove_particle_samples(final_results_folder, event_id)
 
     if para_dict["compute_photons"]:
@@ -713,7 +713,7 @@ def main(para_dict_):
     initial_condition = para_dict_['initial_condition']
     initial_type = para_dict_['initial_type']
     num_threads = para_dict_['num_threads']
-    n_urqmd = para_dict_['n_urqmd']
+    n_transport = para_dict_['n_transport']
     read_mode = toolkit_parameter("read_in_mode")
     particle_input = "particle_samples.gz" if read_mode == 10 else "particle_list.bin"
     curr_time = time.asctime()
@@ -815,28 +815,28 @@ def main(para_dict_):
             if para_dict_["check_point_flag"]:
                 checkPoint(startTime, CHECKPOINT_FILENAME, final_results_folder)
 
-        nUrQMDFolder = n_urqmd
+        n_transport_folders = n_transport
         if para_dict_["compute_polarization"]:
-            nUrQMDFolder += 1
+            n_transport_folders += 1
         # if hydro finishes properly, we continue to do hadronic transport
-        status_success = prepare_surface_files_for_urqmd(
-            final_results_folder, hydro_folder_name, nUrQMDFolder)
+        status_success = prepare_surface_files_for_transport(
+            final_results_folder, hydro_folder_name, n_transport_folders)
         if not status_success:
             exitErrorTrigger = True
             continue
 
         # Each worker runs iSS sampling and the configured afterburner.
-        urqmd_success, urqmd_file_path = run_urqmd_shell(
-            n_urqmd, final_results_folder, event_id, para_dict_, startTime,
+        transport_success, particle_file_path = run_transport_shell(
+            n_transport, final_results_folder, event_id, para_dict_, startTime,
             CHECKPOINT_FILENAME, particle_input)
-        if not urqmd_success:
+        if not transport_success:
             print("\U000026D4  {} did not finish properly, skipped.".format(
-                urqmd_file_path),
+                particle_file_path),
                   flush=True)
             exitErrorTrigger = True
             continue
 
-        if not run_spvn_analysis(urqmd_file_path, num_threads,
+        if not run_spvn_analysis(particle_file_path, num_threads,
                                  final_results_folder, event_id, particle_input):
             print(f"Analysis failed for event {event_id}", flush=True)
             exitErrorTrigger = True
@@ -865,12 +865,12 @@ if __name__ == "__main__":
         INITIAL_CONDITION_DATABASE = str(sys.argv[2])
         N_HYDRO_EVENTS = int(sys.argv[3])
         HYDRO_EVENT_ID0 = int(sys.argv[4])
-        N_URQMD = int(sys.argv[5])
+        N_TRANSPORT = int(sys.argv[5])
         N_THREADS = int(sys.argv[6])
         SAVE_IPGLASMA = (sys.argv[7].lower() == "true")
         SAVE_KOMPOST = (sys.argv[8].lower() == "true")
         SAVE_HYDRO = (sys.argv[9].lower() == "true")
-        SAVE_URQMD = (sys.argv[10].lower() == "true")
+        SAVE_TRANSPORT = (sys.argv[10].lower() == "true")
         SEED_ADD = int(sys.argv[11])
         COMP_POLARIZATION = (sys.argv[12].lower() == "true")
         COMP_PHOTONS = (sys.argv[13].lower() == "true")
@@ -880,8 +880,8 @@ if __name__ == "__main__":
         print_usage()
         sys.exit(2)
 
-    if N_URQMD < 1:
-        print("n_UrQMD must be at least 1", flush=True)
+    if N_TRANSPORT < 1:
+        print("n_transport must be at least 1", flush=True)
         sys.exit(2)
 
     try:
@@ -908,12 +908,12 @@ if __name__ == "__main__":
         'initial_type': INITIAL_CONDITION_TYPE,
         'n_hydro': N_HYDRO_EVENTS,
         'hydro_id0': HYDRO_EVENT_ID0,
-        'n_urqmd': N_URQMD,
+        'n_transport': N_TRANSPORT,
         'num_threads': N_THREADS,
         'save_ipglasma': SAVE_IPGLASMA,
         'save_kompost': SAVE_KOMPOST,
         'save_hydro': SAVE_HYDRO,
-        'save_urqmd': SAVE_URQMD,
+        'save_transport': SAVE_TRANSPORT,
         'compute_polarization': COMP_POLARIZATION,
         'compute_photons': COMP_PHOTONS,
         'seed_add': SEED_ADD,

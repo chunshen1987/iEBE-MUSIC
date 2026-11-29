@@ -88,7 +88,7 @@ When `generate_campaign.py` writes the jobs, it prints how the tasks fill a job:
 | `-singularity` | the Apptainer image of the events and of the collection | the same image for all runs that are compared |
 | `-nev` | events per design point | a multiple of `-n_hydro` |
 | `-n_hydro` | events per event folder, i.e. per task | **1**: the shortest tasks fill the slots most evenly, and a failure costs one event. 2 halves the number of folders and files on `/scratch`. |
-| `-n_th` | threads per event (IP-Glasma, MUSIC), and UrQMD runs per event | the transport runs on one core, so 1 or 2 |
+| `-n_th` | threads per event (IP-Glasma, MUSIC), and transport workers per event | the transport runs on one core, so 1 or 2 |
 | `--cpus_per_task` | cores reserved per task (default `-n_th`) | each core of a full node comes with 1.9 GiB of memory and 1.5 GiB of `$TMPDIR`; reserve more cores for events that need more |
 | `--task_time` | HyperQueue starts a task only if the job has this much time left, so no task is cut off at the end of a job | about the longest task time, e.g. twice the median |
 | `--designs_per_job` | design points per job; their tasks form one queue, so the cores stay busy between design points | as many as fit into `--time` (5.4) |
@@ -148,7 +148,7 @@ Put several design points into each 1-node job, so that the cores stay busy betw
 
 - **Task times:** each job prints the median and the longest time of its finished tasks in `hq_job_<n>_<job id>.out`. Use the median as the event time for `--designs_per_job` (5.4) and `--time`, and about the longest for `--task_time`.
 - **Memory:** `seff <job id>` shows the memory a finished job used of the node's 744 GiB. An event must stay within `--cpus_per_task` × 1.9 GiB: 3.9 GiB with 2 cores. IP-Glasma needs 2.4 GiB at 800² and 3.9 GiB at 1024² (`validations/` of IP-Glasma), so use `--cpus_per_task 3` from about 1000².
-- **Disk:** a job has 600 GiB of `$TMPDIR` per node, i.e. 3.1 GiB per task with 192 tasks. Saving hydro surfaces or UrQMD files (`control_dict`) can exceed this.
+- **Disk:** a job has 600 GiB of `$TMPDIR` per node, i.e. 3.1 GiB per task with 192 tasks. Saving hydro surfaces or particle samples (`control_dict`) can exceed this.
 
 The settings apply to the jobs written next. To change them for design points that are already generated, delete their folders and job scripts, and generate them again.
 
@@ -166,7 +166,7 @@ A design point collected this way counts as finished: its job no longer runs its
 
 ## Notes
 
-- `$TMPDIR` holds 20 GiB per job on `small` and `longrun`, and 600 GiB per node on `medium`. Saving hydro surfaces or UrQMD files (`control_dict`) for many events can exceed it.
+- `$TMPDIR` holds 20 GiB per job on `small` and `longrun`, and 600 GiB per node on `medium`. Saving hydro surfaces or particle samples (`control_dict`) for many events can exceed it.
 - If a job reaches its time limit, the events running in its `$TMPDIR` are lost; resubmit the task (section 3) or the campaign job (section 5).
 - `-n_th` also sets the number of afterburner workers per event. Each worker invokes iSS `afterburner_nIter` times. When adaptive sampling is enabled, each invocation targets `number_of_particles_needed/10` hadrons (`control_dict` and `iss_dict`). With `-n_th 1`, raise `afterburner_nIter` to match the number of iSS invocations of a run with more threads.
 - `/scratch` is cleaned of files not used for 90–180 days; copy the results elsewhere in time.

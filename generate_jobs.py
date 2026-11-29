@@ -219,7 +219,7 @@ exec srun python3 job_MPI_wrapper.py
 
 
 def generate_full_job_script(cluster_name, folder_name, database, initial_type,
-                             n_hydro, ev0_id, n_urqmd, n_threads, para_dict,
+                             n_hydro, ev0_id, n_transport, n_threads, para_dict,
                              afterburner_type, launch_folder=None):
     """Generate the driver invocation for a job."""
     launch_folder = launch_folder or folder_name
@@ -229,7 +229,7 @@ def generate_full_job_script(cluster_name, folder_name, database, initial_type,
         "KoMPoSTInputs", {}).get("OutputFileTag", "ekt")
     arguments = (
         quote(initial_type), quote(database), str(n_hydro), str(ev0_id),
-        str(n_urqmd), str(n_threads), str(control["save_ipglasma_results"]),
+        str(n_transport), str(n_threads), str(control["save_ipglasma_results"]),
         str(control["save_kompost_results"]), str(control["save_hydro_surfaces"]),
         str(control["save_UrQMD_files"]), '"$seed_add"',
         str(control["compute_polarization"]),
@@ -431,10 +431,10 @@ SubEventId=$1
 
 (
 set -e -o pipefail
-cd UrQMDev_$SubEventId
+cd Trasport_ev_$SubEventId
 
-mkdir -p UrQMD_results
-rm -fr UrQMD_results/*
+mkdir -p transport_results
+rm -fr transport_results/*
 
 export OMP_NUM_THREADS={0:d}
 
@@ -471,10 +471,10 @@ SubEventId=$1
 
 (
 set -e -o pipefail
-cd UrQMDev_$SubEventId
+cd Trasport_ev_$SubEventId
 
-mkdir -p UrQMD_results
-rm -fr UrQMD_results/*
+mkdir -p transport_results
+rm -fr transport_results/*
 
 surfaceFile=`ls hydro_event | grep "surface"`
 """)
@@ -510,9 +510,9 @@ surfaceFile=`ls hydro_event | grep "surface"`
     script.write("""
     test -s "$samples"
     if [ "$iev" -eq 0 ]; then
-        mv "$samples" "../UrQMD_results/$particles"
+        mv "$samples" "../transport_results/$particles"
     else
-        cat "$samples" >> "../UrQMD_results/$particles"
+        cat "$samples" >> "../transport_results/$particles"
         rm -f "$samples"
     fi
     cd ..
@@ -526,7 +526,7 @@ done
     fi
     mkdir -p results
     cd results; rm -fr *
-    ln -s "../../UrQMD_results/$particles" "$particles"
+    ln -s "../../transport_results/$particles" "$particles"
     cd ..
 """)
         script.write('    if [ $SubEventId = "0" ]; then\n')
@@ -538,7 +538,7 @@ done
             "        ./hadronic_afterburner_tools.e analyze_flow=0 analyze_HBT=1 particle_monval=211 distinguish_isospin=1 event_buffer_size=500000 >> run.log\n"
         )
         script.write("    fi\n")
-        script.write("    mv results/HBT* ../UrQMD_results/ \n")
+        script.write("    mv results/HBT* ../transport_results/ \n")
     script.write("""
     rm -fr hydro_event
 )
@@ -582,7 +582,7 @@ def link_package_files(source, destination, filenames, relative):
 def generate_event_folders(initial_condition_database, initial_condition_type,
                            package_root_path, code_path, working_folder,
                            cluster_name, event_id, event_id_offset,
-                           n_hydro_per_job, n_urqmd_per_hydro, n_threads,
+                           n_hydro_per_job, n_transport_per_hydro, n_threads,
                            para_dict, afterburner_type: str,
                            EOSType: int, EOSId: int, EOSFileName: str,
                            debugFlag: bool, launch_folder):
@@ -633,7 +633,7 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
     generate_full_job_script(cluster_name, event_folder,
                              initial_condition_database, initial_condition_type,
                              n_hydro_per_job, event_id_offset,
-                             n_urqmd_per_hydro, n_threads, para_dict,
+                             n_transport_per_hydro, n_threads, para_dict,
                              afterburner_type,
                              path.join(launch_folder, path.basename(event_folder)))
 
@@ -711,13 +711,13 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
 
     generate_script_analyze_spvn(event_folder, HBT_flag, logfile)
 
-    nUrQMDFolders = n_urqmd_per_hydro
+    n_transport_folders = n_transport_per_hydro
     if para_dict.control_dict['compute_polarization']:
-        nUrQMDFolders += 1
-    for iev in range(nUrQMDFolders):
+        n_transport_folders += 1
+    for iev in range(n_transport_folders):
         sub_event_folder = path.join(working_folder,
                                      'event_{}'.format(event_id),
-                                     'UrQMDev_{}'.format(iev))
+                                     'Trasport_ev_{}'.format(iev))
         mkdir(sub_event_folder)
         mkdir(path.join(sub_event_folder, 'iSS'))
         iSSParamFile = 'iSS/iSS_parameters.dat'
@@ -727,7 +727,7 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
             sampler = Path(sub_event_folder, iSSParamFile)
             disabled = (
                 {"MC_sampling", "run_urqmd_in_memory", "run_smash_in_memory"}
-                if iev == n_urqmd_per_hydro else {"calculate_polarization"})
+                if iev == n_transport_per_hydro else {"calculate_polarization"})
             lines = sampler.read_text().splitlines(keepends=True)
             worker_settings = []
             for line in lines:
@@ -822,7 +822,7 @@ def initial_condition_jobs(parameters, first_event, n_jobs, n_hydro):
 def campaign_inputs(args, parameter_file, bayes_file):
     """Record the inputs that must agree when reusing a generated campaign."""
     options = ("cluster_name", "node_type", "n_jobs", "n_hydro_per_job",
-               "n_urqmd_per_hydro", "n_threads", "job_process_id",
+               "n_transport_per_hydro", "n_threads", "job_process_id",
                "random_seed", "nocopy")
     return {
         "options": {name: getattr(args, name) for name in options},
@@ -832,7 +832,7 @@ def campaign_inputs(args, parameter_file, bayes_file):
     }
 
 
-def campaign_is_complete(destination, n_jobs, n_urqmd):
+def campaign_is_complete(destination, n_jobs, n_transport):
     required = ("submit_job.script", "run_hydro.sh", "run_afterburner.sh",
                 "run_analysis_spvn.sh", "hydro_plus_UrQMD_driver.py",
                 "MUSIC/MUSIChydro", "MUSIC/music_input_mode_2",
@@ -843,8 +843,10 @@ def campaign_is_complete(destination, n_jobs, n_urqmd):
         folder = destination / f"event_{job}"
         if not all((folder / filename).is_file() for filename in required):
             return False
-        for worker in range(n_urqmd):
-            sampler = folder / f"UrQMDev_{worker}" / "iSS"
+        worker_prefix = ("Trasport_ev_" if (folder / "Trasport_ev_0").is_dir()
+                         else "UrQMDev_")
+        for worker in range(n_transport):
+            sampler = folder / f"{worker_prefix}{worker}" / "iSS"
             if not (sampler / "iSS.e").is_file():
                 return False
             if not (sampler / "iSS_parameters.dat").is_file():
@@ -903,13 +905,15 @@ def main():
                         type=int,
                         default=1,
                         help='number of hydro events per job to run')
-    parser.add_argument('-n_urqmd',
+    parser.add_argument('-n_transport',
+                        '--n_transport_per_hydro',
+                        '-n_urqmd',
                         '--n_urqmd_per_hydro',
                         metavar='',
                         type=int,
                         default=1,
-                        help=('number of oversampled UrQMD events '
-                              + 'per hydro to run'))
+                        help=('number of parallel transport workers '
+                              + 'per hydrodynamic event'))
     parser.add_argument('-n_th',
                         '--n_threads',
                         metavar='',
@@ -953,7 +957,7 @@ def main():
     if cluster_name not in support_cluster_list:
         parser.error(f"Unknown cluster {args.cluster_name}; choose from "
                      + ", ".join(support_cluster_list))
-    for option in ("n_jobs", "n_hydro_per_job", "n_urqmd_per_hydro", "n_threads"):
+    for option in ("n_jobs", "n_hydro_per_job", "n_transport_per_hydro", "n_threads"):
         if getattr(args, option) < 1:
             parser.error(f"--{option} must be positive")
     if args.job_process_id < 0:
@@ -962,9 +966,9 @@ def main():
         parser.error("--random_seed must be -1 or nonnegative")
 
     destination = Path(path.abspath(args.working_folder_name))
-    n_threads = max(args.n_threads, args.n_urqmd_per_hydro)
+    n_threads = max(args.n_threads, args.n_transport_per_hydro)
     if n_threads != args.n_threads:
-        print(f"Increasing thread count to {n_threads} to match UrQMD workers")
+        print(f"Increasing thread count to {n_threads} to match transport workers")
     args.cluster_name = cluster_name
     code_package_path = str(package_root)
     seed = args.random_seed
@@ -983,13 +987,19 @@ def main():
         metadata_name = ".job_inputs.json"
         if args.continueFlag and (destination.exists() or destination.is_symlink()):
             if not campaign_is_complete(
-                    destination, args.n_jobs, args.n_urqmd_per_hydro):
+                    destination, args.n_jobs, args.n_transport_per_hydro):
                 parser.error(f"Incomplete job directory {destination}; "
                              "move it aside before regenerating")
             recorded = destination / metadata_name
-            if recorded.is_file() and json.loads(recorded.read_text()) != requested:
-                parser.error(f"Job inputs differ from {destination}; "
-                             "choose a new working folder")
+            if recorded.is_file():
+                recorded_inputs = json.loads(recorded.read_text())
+                legacy_options = requested["options"].copy()
+                legacy_options["n_urqmd_per_hydro"] = legacy_options.pop(
+                    "n_transport_per_hydro")
+                legacy_inputs = {**requested, "options": legacy_options}
+                if recorded_inputs not in (requested, legacy_inputs):
+                    parser.error(f"Job inputs differ from {destination}; "
+                                 "choose a new working folder")
             print(f"Reusing generated jobs in {destination}")
             return
         code_directory = Path(code_package_path, "codes")
@@ -1069,7 +1079,7 @@ def generate_campaign(args, code_package_path, parameter_dict, seed, n_threads,
         generate_event_folders(
             database, initial_type, code_package_path, code_path,
             working_folder_name, cluster_name, job, first_event,
-            hydro_events, args.n_urqmd_per_hydro, n_threads, parameter_dict,
+            hydro_events, args.n_transport_per_hydro, n_threads, parameter_dict,
             afterburner_type, control["EOSType"], control["EOSId"],
             control["EOSFileName"], control["debugFlag"], str(destination))
 

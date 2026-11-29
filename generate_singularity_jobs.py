@@ -301,7 +301,7 @@ cp -r temp/* "$SCRATCH/RESULTS/"
 
 def generate_event_folders(staging, destination, cluster, job,
                            image, launcher, parameter_file, bayes_file,
-                           first_event, n_hydro, n_urqmd, n_threads, seed,
+                           first_event, n_hydro, n_transport, n_threads, seed,
                            walltime, account, collector, expected_events):
     """Stage the inputs and generate a launcher that publishes one archive."""
     event_folder = staging / f"event_{job}"
@@ -323,7 +323,7 @@ def generate_event_folders(staging, destination, cluster, job,
 
     arguments = [
         quote("./" + launcher.name), '"$work"', quote(parameter_file.name),
-        str(first_event), str(n_hydro), str(n_urqmd), str(n_threads), str(seed),
+        str(first_event), str(n_hydro), str(n_transport), str(n_threads), str(seed),
     ]
     if bayes_file is not None:
         arguments.append(quote(bayes_file.name))
@@ -526,15 +526,15 @@ def main():
             shutil.copy2(parameter_file, staging)
             if bayes_file is not None:
                 shutil.copy2(bayes_file, staging)
-            n_urqmd = args.n_threads
+            n_transport = args.n_threads
             if args.node_type.lower() == "knl":
-                n_urqmd = max(1, args.n_threads//4)
+                n_transport = max(1, args.n_threads//4)
             for job in range(args.n_jobs):
                 first_event = args.job_process_id + job*args.n_hydro_per_job
                 generate_event_folders(
                     staging, destination, cluster, job, image, launcher,
                     parameter_file, bayes_file, first_event, args.n_hydro_per_job,
-                    n_urqmd, args.n_threads, args.random_seed, walltime, account,
+                    n_transport, args.n_threads, args.random_seed, walltime, account,
                     collector, expected_events)
             generate_batch_scripts(staging, destination, cluster, args,
                                    package_root, walltime, account)

@@ -120,10 +120,10 @@ class JobGenerationTests(TestCase):
         job = self.work / "event_1"
         self.assertTrue((job / "MUSIC/MUSIChydro").resolve().is_file())
         self.assertTrue((job / "MUSIC/EOS/table.dat").resolve().is_file())
-        self.assertTrue((job / "UrQMDev_0/hadronic_afterburner_toolkit").is_dir())
+        self.assertTrue((job / "Trasport_ev_0/hadronic_afterburner_toolkit").is_dir())
         self.assertTrue((job / "run_spinPol.sh").is_file())
-        ordinary = job / "UrQMDev_0/iSS/iSS_parameters.dat"
-        spin = job / "UrQMDev_1/iSS/iSS_parameters.dat"
+        ordinary = job / "Trasport_ev_0/iSS/iSS_parameters.dat"
+        spin = job / "Trasport_ev_1/iSS/iSS_parameters.dat"
         self.assertIn("calculate_polarization = 0\n", ordinary.read_text())
         self.assertIn("afterburner_type = 1\n", ordinary.read_text())
         self.assertIn("run_urqmd_in_memory = 1\n", ordinary.read_text())
@@ -133,11 +133,11 @@ class JobGenerationTests(TestCase):
         self.assertIn("music_binary_surface_columns = 36\n", ordinary.read_text())
         self.assertIn("MC_sampling = 0\n", spin.read_text())
         self.assertIn("run_urqmd_in_memory = 0\n", spin.read_text())
-        for directory in (job, job / "UrQMDev_0"):
+        for directory in (job, job / "Trasport_ev_0"):
             analysis_settings = directory / "hadronic_afterburner_toolkit/parameters.dat"
             self.assertIn("read_in_mode = 9\n", analysis_settings.read_text())
-        self.assertFalse((job / "UrQMDev_0/osc2u").exists())
-        self.assertFalse((job / "UrQMDev_0/urqmd").exists())
+        self.assertFalse((job / "Trasport_ev_0/osc2u").exists())
+        self.assertFalse((job / "Trasport_ev_0/urqmd").exists())
         self.assert_exit(self.run_command(["bash", job / "submit_job.script"]), 0)
         argv = json.loads((job / "invocation.json").read_text())
         self.assertEqual(argv[2:4], ["2", "7"])
@@ -153,7 +153,7 @@ class JobGenerationTests(TestCase):
         bayes.write_text("use_binary_format 0\nuse_gzip_format 1\n")
         self.assert_exit(self.generate("-b", bayes), 0)
         job = self.work / "event_0"
-        sampler = (job / "UrQMDev_0/iSS/iSS_parameters.dat").read_text()
+        sampler = (job / "Trasport_ev_0/iSS/iSS_parameters.dat").read_text()
         for setting in ("afterburner_type = 0", "run_urqmd_in_memory = 0",
                         "perform_decays = 1", "use_binary_format = 0.0",
                         "use_gzip_format = 1.0"):
@@ -174,14 +174,14 @@ class JobGenerationTests(TestCase):
                          "hadronic_afterburner_toolkit_dict['read_in_mode'] = 10\n")
         self.assert_exit(self.generate("-seed", "0"), 0)
         job = self.work / "event_0"
-        sampler = (job / "UrQMDev_0/iSS/iSS_parameters.dat").read_text()
+        sampler = (job / "Trasport_ev_0/iSS/iSS_parameters.dat").read_text()
         for setting in ("afterburner_type = 2", "run_urqmd_in_memory = 0",
                         "run_smash_in_memory = 1", "perform_decays = 0",
                         "use_binary_format = 1", "use_gzip_format = 0",
                         "use_OSCAR_format = 0", "use_UrQMD_format = 0",
                         "randomSeed = 1"):
             self.assertIn(setting + "\n", sampler)
-        spin = (job / "UrQMDev_1/iSS/iSS_parameters.dat").read_text()
+        spin = (job / "Trasport_ev_1/iSS/iSS_parameters.dat").read_text()
         self.assertIn("MC_sampling = 0\n", spin)
         self.assertIn("run_urqmd_in_memory = 0\n", spin)
         self.assertIn("run_smash_in_memory = 0\n", spin)
@@ -241,7 +241,7 @@ class JobGenerationTests(TestCase):
                 else:
                     self.assertNotIn(warning, result.stderr)
                 if not container:
-                    sampler = (self.work / "event_0/UrQMDev_0/iSS/"
+                    sampler = (self.work / "event_0/Trasport_ev_0/iSS/"
                                "iSS_parameters.dat").read_text()
                     self.assertIn(f"MC_sampling = {mode}\n", sampler)
                     expected_target = 0 if mode == 5 else target
@@ -283,6 +283,32 @@ class JobGenerationTests(TestCase):
         result = self.generate("--continueFlag")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Incomplete job directory", result.stderr)
+
+    def test_transport_worker_flag_and_legacy_campaign_reuse(self):
+        self.assert_exit(self.generate("-n_transport", "2"), 0)
+        job = self.work / "event_0"
+        self.assertTrue((job / "Trasport_ev_1/iSS/iSS_parameters.dat").is_file())
+        self.assertFalse((job / "UrQMDev_0").exists())
+        self.assert_exit(self.run_command(["bash", job / "submit_job.script"]), 0)
+        argv = json.loads((job / "invocation.json").read_text())
+        self.assertEqual(argv[4:6], ["2", "2"])
+        self.assert_exit(self.generate("--continueFlag", "--n_transport_per_hydro",
+                                       "2"), 0)
+
+        metadata = self.work / ".job_inputs.json"
+        old_metadata = metadata.read_text().replace("n_transport_per_hydro",
+                                                    "n_urqmd_per_hydro")
+        metadata.write_text(old_metadata)
+        for worker in range(2):
+            (job / f"Trasport_ev_{worker}").rename(job / f"UrQMDev_{worker}")
+        reused = self.generate("--continueFlag", "-n_urqmd", "2")
+        self.assert_exit(reused, 0)
+        self.assertIn("Reusing generated jobs", reused.stdout)
+        self.assertEqual(metadata.read_text(), old_metadata)
+        self.assertTrue((job / "UrQMDev_1/iSS/iSS_parameters.dat").is_file())
+        mismatch = self.generate("--continueFlag", "-n_transport", "1")
+        self.assert_exit(mismatch, 2)
+        self.assertIn("Job inputs differ", mismatch.stderr)
 
     def test_native_continue_rejects_mismatched_arguments_or_parameters(self):
         self.assert_exit(self.generate(), 0)

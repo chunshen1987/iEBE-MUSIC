@@ -28,10 +28,13 @@ cluster, for example on Open Science Grid, we recommend to set
 
 In each job, the user can use openMP to speed up the 3D hydrodynamic
 simulations. The number of openMP threads can be set using the parameter
-:code:`-n_th` or :code:`--n_threads`. Because hadronic transport code only
-supports single thread, we parallize :code:`-n_urqmd` transport simulation
-at the framework level. Users can set :code:`n_urqmd` = :code:`n_th` to use
-all the available resource available after hydrodynamic simualtions.
+:code:`-n_th` or :code:`--n_threads`. Set :code:`-n_transport` or
+:code:`--n_transport_per_hydro` to run that many single-threaded iSS workers
+in parallel after each hydrodynamic event. Matching :code:`-n_transport` to
+:code:`-n_th` uses all the threads allocated to the hydrodynamic simulation.
+New jobs stage each worker in :code:`Trasport_ev_<worker>` and write its
+particle samples to the :code:`transport_results` subdirectory. The former
+:code:`-n_urqmd` and :code:`--n_urqmd_per_hydro` options remain aliases.
 
 With the default ``control_dict['afterburner_type'] = 'UrQMD'``, each sampler
 worker runs hadronic transport inside iSS with ``afterburner_type = 1`` and
@@ -101,8 +104,7 @@ parameter_dict file. In the :code:`control_dict` the options,
 
 - :code:`save_UrQMD_files`
 
-  This boolean decides to save the final state particle list after the UrQMD
-  finishes
+  Save the final-state particle list after the configured afterburner finishes.
 
 
 Data generation for Bayesian Analysis

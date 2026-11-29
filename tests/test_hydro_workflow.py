@@ -59,13 +59,13 @@ class HydroWorkflowTests(TestCase):
 
         for folder in ("MUSIC/initial", "3dMCGlauber", "kompost", "ipglasma",
                        "photonEmission_hydroInterface",
-                       "hadronic_afterburner_toolkit", "UrQMDev_0/iSS",
-                       "UrQMDev_1/iSS"):
+                       "hadronic_afterburner_toolkit", "Trasport_ev_0/iSS",
+                       "Trasport_ev_1/iSS"):
             (self.job / folder).mkdir(parents=True)
         self.write("kompost/setup.ini", "[KoMPoSTInputs]\ntIn = 0.1\n")
         self.write("ipglasma/input", "seed -1\n")
         for worker in range(2):
-            self.write(f"UrQMDev_{worker}/iSS/iSS_parameters.dat",
+            self.write(f"Trasport_ev_{worker}/iSS/iSS_parameters.dat",
                        "randomSeed = 10\n")
         self.executable("MUSIC/MUSIChydro", """
 test -s initial/strings.dat || test -s initial/epsilon-u-Hydro.dat || exit 9
@@ -82,7 +82,7 @@ for file in *.dat music_input; do
 done
 """)
         for worker in range(2):
-            self.executable(f"UrQMDev_{worker}/iSS/iSS.e",
+            self.executable(f"Trasport_ev_{worker}/iSS/iSS.e",
                             f"printf '{worker}' > particle_samples.bin")
         self.analysis()
         generate_jobs.generate_script_hydro(str(self.job), 2, True)
@@ -159,7 +159,7 @@ printf '0.25\n' > rapidity_shift.dat
         self.analysis('test "$(cat rapidity_shift.dat)" = 0.25 || exit 9')
         for worker in range(2):
             self.executable(
-                f"UrQMDev_{worker}/iSS/iSS.e",
+                f"Trasport_ev_{worker}/iSS/iSS.e",
                 f'test "$(cat results/spectators.dat)" = "3 4" || exit 9\n'
                 f"printf '{worker}' > particle_samples.bin")
         self.assert_exit(self.submit(), 0)
@@ -224,14 +224,14 @@ printf '0.25\n' > rapidity_shift.dat
         self.glauber()
         generate_jobs.generate_script_afterburner(str(self.job), False, 2, "")
         self.analysis(expected="0011")
-        self.executable("UrQMDev_1/iSS/iSS.e", """
+        self.executable("Trasport_ev_1/iSS/iSS.e", """
 if [ "$1" = randomSeed=11 ]; then exit 9; fi
 printf '1' > particle_samples.bin
 """)
         self.assert_exit(self.submit(), 73)
         self.assertFalse((self.event / "particle_list_0.bin").exists())
         self.assertFalse(self.archive.exists())
-        self.executable("UrQMDev_1/iSS/iSS.e", "printf '1' > particle_samples.bin")
+        self.executable("Trasport_ev_1/iSS/iSS.e", "printf '1' > particle_samples.bin")
         self.assert_exit(self.submit(), 0)
         self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
                          b"0011")
@@ -242,7 +242,7 @@ printf '1' > particle_samples.bin
         self.assert_exit(self.submit(afterburner="urqmd"), 73)
         self.write("EVENT_RESULTS_0/particle_list_0.bin", "legacy binary")
         self.write("EVENT_RESULTS_0/particle_list_0.bin.complete", "")
-        script = "UrQMDev_1/iSS/iSS.e"
+        script = "Trasport_ev_1/iSS/iSS.e"
         self.executable(script, "printf '1' > particle_samples.bin\nexit 9")
         self.assert_exit(self.submit(afterburner="urqmd"), 73)
         self.assertFalse((self.event / "particle_list_0.bin").exists())
@@ -335,7 +335,7 @@ echo 'MUSIC run is Finished.'
 
     def test_polarization_failure_leaves_no_cached_spin_results(self):
         self.glauber()
-        spin = "UrQMDev_2/iSS/iSS.e"
+        spin = "Trasport_ev_2/iSS/iSS.e"
         generate_jobs.generate_script_spinPol(str(self.job), 2, "")
         self.executable(spin, "echo 1 > results/Smu_y_test.dat\nexit 9")
         self.assert_exit(self.submit(polarization=True), 73)
@@ -353,14 +353,14 @@ echo 'MUSIC run is Finished.'
                                                   gzip_output=True)
         generate_jobs.generate_script_analyze_spvn(str(self.job), True, "")
         for worker in range(2):
-            self.executable(f"UrQMDev_{worker}/iSS/iSS.e", """
+            self.executable(f"Trasport_ev_{worker}/iSS/iSS.e", """
 printf '%s' "${1#randomSeed=}" | gzip -c > particle_samples.gz
 if [ "$1" = randomSeed=10 ]; then
     ln particle_samples.gz first_sample.gz
 fi
 """)
             self.executable(
-                f"UrQMDev_{worker}/hadronic_afterburner_toolkit/"
+                f"Trasport_ev_{worker}/hadronic_afterburner_toolkit/"
                 "hadronic_afterburner_tools.e", """
 test "$(cat rapidity_shift.dat)" = 0.25 || exit 9
 test results/particle_samples.gz -ef ../iSS/first_sample.gz || exit 9
@@ -371,7 +371,7 @@ echo 1 > results/HBT_test.dat
                    "average_event_HBT_correlation_function.py", """
 from pathlib import Path
 for worker in range(2):
-    assert Path(f"../UrQMDev_{worker}/UrQMD_results/HBT_test.dat").is_file()
+    assert Path(f"../Trasport_ev_{worker}/transport_results/HBT_test.dat").is_file()
 Path("results/HBT_test.dat").write_text("1 2")
 """)
         self.assert_exit(self.submit(), 0)

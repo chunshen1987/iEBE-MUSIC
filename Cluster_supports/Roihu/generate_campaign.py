@@ -235,7 +235,7 @@ def main():
                        'more files on /scratch')
     tasks.add_argument('-n_th', '--n_threads', type=int, default=1,
                        help='threads per event (OpenMP threads of IP-Glasma '
-                       'and MUSIC); also the number of UrQMD runs per event')
+                       'and MUSIC); also the number of transport workers per event')
     tasks.add_argument('--cpus_per_task', type=int, default=0,
                        help='cores reserved per task (default: -n_th). A core '
                        'of a full node comes with {:.1f} GiB of memory; '
