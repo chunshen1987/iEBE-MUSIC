@@ -22,5 +22,6 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Container builds
 
+- The slim Ubuntu CUDA build measures 533 MB compressed, down from 5.94 GB for the published development image. The note records the build and runtime checks. [CUDA Docker image size](2026-11-29-cuda-image-size.md)
 - Docker publish workflows pass the triggering branch or tag through `IEBE_MUSIC_REF`. Each Dockerfile declares the argument, and local builds supply an explicit value. [Docker build argument scope](2026-11-28-docker-build-argument-scope.md)
 - The CUDA container note covers the CPU and CUDA variants for Ubuntu and OSG EL9, MUSIC GPU architecture selection, and checks for build and runtime support. [CUDA support in the iEBE-MUSIC Docker images](2026-11-27-cuda-container.md)

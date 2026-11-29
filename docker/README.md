@@ -55,9 +55,29 @@ docker run --rm -it --gpus all \
     --mount type=bind,src="$PWD",dst=/work -w /work iebe-music:osg-cuda-local bash
 ```
 
+### Build the slim Ubuntu CUDA image
+
+The multi-stage build uses CUDA 12.8.2 to compile MUSIC and ships it on
+NVIDIA's Ubuntu 22.04 `base` image with the shared CUDA runtime. The final
+image includes the generated-job runtime files and both iSS afterburners.
+`CUDA_VERSION` selects the version for both stages. `CUDAARCHS` selects the
+MUSIC architectures and defaults to `70;80`.
+
+```bash
+docker build --build-arg IEBE_MUSIC_REF=devGPU \
+    -f docker/Dockerfile_ubuntu_cuda_slim -t iebe-music:ubuntu-cuda-slim docker
+docker image inspect iebe-music:ubuntu-cuda-slim --format '{{.Size}}'
+```
+
+The inspect command reports Docker's local image size. The tested
+Linux/amd64 image had 533 MB of compressed OCI layers. To exercise the
+CUDA backend, run a generated MUSIC job inside the final image with
+`--gpus all` and `music_dict['gpu_backend'] = 3`. The `nvcc` smoke test
+uses the `builder` stage. [Size measurements and runtime checks](../docs/2026-11-29-cuda-image-size.md)
+
 ### Source branch
 
-Local builds of all four variants require
+Local builds require
 `--build-arg IEBE_MUSIC_REF=<branch-or-tag>`.
 GitHub Actions builds the branch or tag that triggered the run.
 
