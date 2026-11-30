@@ -1,0 +1,11 @@
+# JAM2 transport in iEBE-MUSIC
+
+The framework pins iSS to `7f2e161b85c3940c943d1d033df4d90543808852` and builds with `ISS_ENABLE_JAM=ON` by default. The new iSS parameters are `run_jam_in_memory = 0`, `jam_duration = 8000` fm/c, `jam_max_step = 8000` fm/c, and `jam_seed = -1`. Selecting `control_dict['afterburner_type'] = 'JAM'` writes iSS backend 3, enables the JAM transport flag, disables the other transport flags and standalone resonance decays, and forces `regulateEOS = 0`. The polarization-only worker disables JAM transport. Binary and gzip use toolkit reader modes 9 and 10, respectively. [iSS revision](https://github.com/chunshen1987/iSS/commit/7f2e161b85c3940c943d1d033df4d90543808852) · [Master parameters](../config/parameters_dict_master.py)
+
+The first generated JAM run reached analysis, where the toolkit's default resonance table rejected PDG 130. The generator now stages iSS's JAM table as `EOS/pdg.dat` for the main toolkit and HBT workers. JAM weak-decay feed-down requires a separate table and is rejected during parameter validation. Slim Docker builds retain JAM's modified PYTHIA 8.244mod2 XML directory at its embedded runtime path. [Job generator](../generate_jobs.py) · [Installation instructions](SphinxDoc/installation.rst)
+
+## Validation
+
+- Fetched the exact iSS revision and compared its parameter file to the preceding pin.
+- Ran the generated OSG entry point locally for a single p+p collision at 200 GeV with seed 1234, CPU MUSIC EOS 9, two hydro threads, sampler mode 4, ten oversamples, and JAM duration and maximum step of 100 and 1 fm/c. The temporary package tree used an existing JAM-enabled iSS build at the exact pin plus its matching particle tables. The generated job produced 10 binary samples, 891 particles including PDG 130, and four nonempty, finite HDF5 flow datasets. PYTHIA logged an internal hadronization check error during one sample. JAM and analysis completed. This run checked the executable and file handoffs with HBT disabled.
+- Tested the Ubuntu and OSG cleanup commands on a fixture containing both PYTHIA layouts. They preserved JAM's XML and SMASH's runtime files while removing intermediate build artifacts. Full container builds still require validation. The local Docker daemon denied access.

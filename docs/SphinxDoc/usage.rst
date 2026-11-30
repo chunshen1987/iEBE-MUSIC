@@ -51,6 +51,15 @@ installations can fetch the EOS 91 table with
 ``bash codes/MUSIC_code/EOS/download_hotQCD.sh SMASH_binary`` from the
 repository root.
 
+Set ``control_dict['afterburner_type'] = 'JAM'`` to use the JAM2 backend
+with an iSS build that has ``ISS_ENABLE_JAM=ON``. The generator selects
+``afterburner_type = 3``, enables ``run_jam_in_memory``, and sets
+``regulateEOS = 0`` because iSS has no JAM HRG tables. JAM supports binary
+and gzip output. Set ``jam_duration`` and ``jam_max_step`` in fm/c through
+``iss_dict``. By default ``jam_seed = -1`` inherits the resolved iSS seed.
+JAM analysis uses the iSS JAM particle table and requires
+``resonance_weak_feed_down_flag = 0``.
+
 Set ``control_dict['afterburner_nIter']`` to the number of iSS invocations
 per worker. The default of ``1`` runs iSS once per worker.
 

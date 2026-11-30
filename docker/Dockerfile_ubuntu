@@ -52,6 +52,8 @@ RUN set -eu; \
         "$deps"/pythia*/share/Pythia8/xmldoc \
         "$deps"/pythia*/share/Pythia8/tunes \
         "$deps"/pythia*/share/Pythia8/pdfdata "$saved/"; \
+    jam_xml=codes/iSS_code/build/_deps/iss_jam_pythia-src/share/Pythia8/xmldoc; \
+    if [ -d "$jam_xml" ]; then cp -a --parents "$jam_xml" "$saved/"; fi; \
     find codes -mindepth 2 -maxdepth 2 -type d -name build -prune -exec rm -rf {} +; \
     cp -a "$saved/codes/." codes/; \
     rm -rf "$saved"

@@ -579,6 +579,24 @@ def link_package_files(source, destination, filenames, relative):
                 path.join(destination, filename))
 
 
+def link_analysis_files(code_path, destination, afterburner_type, relative):
+    toolkit = Path(code_path, "hadronic_afterburner_toolkit_code")
+    if afterburner_type != "jam":
+        link_package_files(toolkit, destination,
+                           ("hadronic_afterburner_tools.e", "EOS"), relative)
+        return
+
+    link_package_files(toolkit, destination, ("hadronic_afterburner_tools.e",),
+                       relative)
+    eos = Path(destination, "EOS")
+    eos.mkdir()
+    link_package_files(toolkit / "EOS", eos, ("selected_resonances_list.dat",),
+                       relative)
+    link_package_files(Path(code_path, "iSS_code", "iSS_tables"), eos,
+                       ("pdg-JAM.dat",), relative)
+    (eos / "pdg-JAM.dat").rename(eos / "pdg.dat")
+
+
 def generate_event_folders(initial_condition_database, initial_condition_type,
                            package_root_path, code_path, working_folder,
                            cluster_name, event_id, event_id_offset,
@@ -726,7 +744,8 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
         if para_dict.control_dict['compute_polarization']:
             sampler = Path(sub_event_folder, iSSParamFile)
             disabled = (
-                {"MC_sampling", "run_urqmd_in_memory", "run_smash_in_memory"}
+                {"MC_sampling", "run_urqmd_in_memory", "run_smash_in_memory",
+                 "run_jam_in_memory"}
                 if iev == n_transport_per_hydro else {"calculate_polarization"})
             lines = sampler.read_text().splitlines(keepends=True)
             worker_settings = []
@@ -748,19 +767,17 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                           'hadronic_afterburner_toolkit/parameters.dat'),
                 path.join(sub_event_folder,
                           'hadronic_afterburner_toolkit/parameters.dat'))
-            link_package_files(
-                path.join(code_path, "hadronic_afterburner_toolkit_code"),
-                path.join(sub_event_folder, "hadronic_afterburner_toolkit"),
-                ("hadronic_afterburner_tools.e", "EOS"), relative_links)
+            link_analysis_files(
+                code_path, path.join(sub_event_folder, "hadronic_afterburner_toolkit"),
+                afterburner_type, relative_links)
     shutil.copytree(path.join(code_path, 'hadronic_afterburner_toolkit'),
                     path.join(event_folder, 'hadronic_afterburner_toolkit'))
     shutil.copyfile(
         path.join(param_folder, 'hadronic_afterburner_toolkit/parameters.dat'),
         path.join(event_folder, 'hadronic_afterburner_toolkit/parameters.dat'))
-    link_package_files(
-        path.join(code_path, "hadronic_afterburner_toolkit_code"),
-        path.join(event_folder, "hadronic_afterburner_toolkit"),
-        ("hadronic_afterburner_tools.e", "EOS"), relative_links)
+    link_analysis_files(
+        code_path, path.join(event_folder, "hadronic_afterburner_toolkit"),
+        afterburner_type, relative_links)
 
 
 def initial_condition_jobs(parameters, first_event, n_jobs, n_hydro):

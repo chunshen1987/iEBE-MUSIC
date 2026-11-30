@@ -65,6 +65,8 @@ class JobGenerationTests(TestCase):
         for name in (
                 "3dMCGlauber_code/3dMCGlb.e", "MUSIC_code/MUSIChydro",
                 "MUSIC_code/EOS/table.dat", "iSS_code/iSS.e",
+                "iSS_code/iSS_tables/pdg-JAM.dat",
+                "hadronic_afterburner_toolkit_code/EOS/selected_resonances_list.dat",
                 "hadronic_afterburner_toolkit_code/hadronic_afterburner_tools.e",
                 "hadronic_afterburner_toolkit_code/ebe_scripts/average_event_spvn_h5.py"):
             self.write(self.package / "codes" / name, "")
@@ -168,7 +170,7 @@ class JobGenerationTests(TestCase):
         with self.parameters.open("a") as config:
             config.write("control_dict['afterburner_type'] = 'SMASH'\n"
                          "iss_dict.update(afterburner_type=1, run_urqmd_in_memory=1, "
-                         "run_smash_in_memory=0, use_binary_format=0, "
+                         "run_smash_in_memory=0, run_jam_in_memory=1, use_binary_format=0, "
                          "use_gzip_format=1, use_OSCAR_format=1, use_UrQMD_format=1, "
                          "calculate_polarization=1)\n"
                          "hadronic_afterburner_toolkit_dict['read_in_mode'] = 10\n")
@@ -176,7 +178,8 @@ class JobGenerationTests(TestCase):
         job = self.work / "event_0"
         sampler = (job / "Trasport_ev_0/iSS/iSS_parameters.dat").read_text()
         for setting in ("afterburner_type = 2", "run_urqmd_in_memory = 0",
-                        "run_smash_in_memory = 1", "perform_decays = 0",
+                        "run_smash_in_memory = 1", "run_jam_in_memory = 0",
+                        "perform_decays = 0",
                         "use_binary_format = 1", "use_gzip_format = 0",
                         "use_OSCAR_format = 0", "use_UrQMD_format = 0",
                         "randomSeed = 1"):
@@ -193,6 +196,38 @@ class JobGenerationTests(TestCase):
 
         self.work = self.directory / "container job"
         self.assert_exit(self.generate(container=True), 0)
+
+    def test_jam_selects_transport_and_disables_eos_regulation(self):
+        with self.parameters.open("a") as config:
+            config.write("control_dict['afterburner_type'] = 'JaM'\n"
+                         "music_dict = {'EOS_to_use': 9}\n"
+                         "iss_dict.update(afterburner_type=2, regulateEOS=1, "
+                         "run_urqmd_in_memory=1, run_smash_in_memory=1, "
+                         "run_jam_in_memory=0, calculate_polarization=1, "
+                         "use_binary_format=0, use_gzip_format=1, jam_duration=70)\n"
+                         "hadronic_afterburner_toolkit_dict['analyze_HBT'] = 1\n")
+        self.assert_exit(self.generate("-seed", "0"), 0)
+        job = self.work / "event_0"
+        sampler = (job / "Trasport_ev_0/iSS/iSS_parameters.dat").read_text()
+        for setting in ("afterburner_type = 3", "regulateEOS = 0",
+                        "run_urqmd_in_memory = 0", "run_smash_in_memory = 0",
+                        "run_jam_in_memory = 1", "perform_decays = 0",
+                        "jam_duration = 70", "jam_max_step = 8000",
+                        "jam_seed = -1", "randomSeed = 1"):
+            self.assertIn(setting + "\n", sampler)
+        spin = (job / "Trasport_ev_1/iSS/iSS_parameters.dat").read_text()
+        self.assertIn("MC_sampling = 0\n", spin)
+        self.assertIn("run_jam_in_memory = 0\n", spin)
+        analysis = (job / "hadronic_afterburner_toolkit/parameters.dat").read_text()
+        self.assertIn("read_in_mode = 10\n", analysis)
+        for folder in (job, job / "Trasport_ev_0"):
+            table = folder / "hadronic_afterburner_toolkit/EOS/pdg.dat"
+            self.assertEqual(table.resolve(),
+                             self.work / "codes/iSS_code/iSS_tables/pdg-JAM.dat")
+            self.assertTrue(table.is_file())
+        self.assertIn("EOS_to_use  9\n", (job / "MUSIC/music_input_mode_2").read_text())
+        self.assert_exit(self.run_command(["bash", job / "submit_job.script"]), 0)
+        self.assertEqual(json.loads((job / "invocation.json").read_text())[-2], "jam")
 
     def test_smash_warns_and_replaces_incompatible_music_eos(self):
         with self.parameters.open("a") as config:

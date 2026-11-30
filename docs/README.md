@@ -4,6 +4,8 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Initial conditions and hadronic transport
 
+- JAM2 is enabled in the default iSS build. The note covers runtime settings, analysis tables, and the generated-event smoke test. [JAM2 transport in iEBE-MUSIC](2026-11-29-iss-jam-transport.md)
+
 - iSS now rejects sampling mode 1 on 3+1D surfaces. The note covers the surface check, related sampler review fixes, and validation. [iSS sampler review update](2026-11-29-iss-sampling-review-update.md)
 - iSS writes last interaction points in in-memory transport output and fetches its pinned UrQMD sources from GitHub. The note records the reader compatibility and transport checks. [iSS last interaction points](2026-11-29-iss-last-interaction-points.md)
 - The default iSS build enables microcanonical Cooper–Frye sampling alongside UrQMD and SMASH. The note covers the job parameters, the warning and switch to fixed repetitions, and conservation and transport checks. [iSS microcanonical sampling revision](2026-11-29-iss-microcanonical-revision.md)

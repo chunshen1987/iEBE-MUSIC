@@ -21,7 +21,7 @@ def validate_run_parameters(parameters):
             raise ValueError(f"Unknown IPGlasma initial condition mode: {mode}")
     afterburner = control["afterburner_type"]
     if (not isinstance(afterburner, str)
-            or afterburner.lower() not in ("urqmd", "smash", "decay")):
+            or afterburner.lower() not in ("urqmd", "smash", "jam", "decay")):
         raise ValueError(f"Unknown afterburner type: {afterburner}")
     iterations = control["afterburner_nIter"]
     if type(iterations) is not int or iterations < 1:

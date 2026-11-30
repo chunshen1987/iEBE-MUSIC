@@ -117,15 +117,22 @@ if [ $status -ne 0 ]; then
 fi
 
 # iSS resolves the transport and sampler dependencies during configuration.
-echo -e "${Green}compile iSS with UrQMD, SMASH, and microcanonical sampling ... ${NC}"
+echo -e "${Green}compile iSS with UrQMD, SMASH, and microcanonical sampling (JAM: ${ISS_ENABLE_JAM:-ON}) ... ${NC}"
 (
     set -e
     iss_cmake_options=(-Dlink_with_lib=OFF -DISS_ENABLE_URQMD=ON
-                       -DISS_ENABLE_SMASH=ON -DISS_ENABLE_MICROCANONICAL=ON)
+                       -DISS_ENABLE_SMASH=ON -DISS_ENABLE_MICROCANONICAL=ON
+                       -DISS_ENABLE_JAM="${ISS_ENABLE_JAM:-ON}")
     if [ -n "${ISS_URQMD_SOURCE_DIR:-}" ]; then
         urqmd_source_dir=$(cd "$ISS_URQMD_SOURCE_DIR" && pwd)
         iss_cmake_options+=("-DISS_URQMD_SOURCE_DIR=${urqmd_source_dir}")
     fi
+    for source_option in ISS_JAM_SOURCE_DIR ISS_JAM_PYTHIA_SOURCE_DIR; do
+        if [ -n "${!source_option:-}" ]; then
+            source_dir=$(cd "${!source_option}" && pwd)
+            iss_cmake_options+=("-D${source_option}=${source_dir}")
+        fi
+    done
     cd iSS_code
     rm -fr build
     mkdir -p build

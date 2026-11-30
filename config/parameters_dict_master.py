@@ -15,7 +15,7 @@ control_dict = {
     'initial_state_type':
         "3DMCGlauber_dynamical",  # options: IPGlasma, IPGlasma+KoMPoST,
     #          3DMCGlauber_dynamical, 3DMCGlauber_consttau
-    'afterburner_type': "UrQMD",  # options: UrQMD, SMASH, decay
+    'afterburner_type': "UrQMD",  # options: UrQMD, SMASH, JAM, decay
     'afterburner_nIter': 1,  # number of iSS invocations per afterburner worker
     'save_ipglasma_results': False,  # flag to save IPGlasma results
     'save_kompost_results': False,  # flag to save kompost results
@@ -486,11 +486,11 @@ photon_dict = {
 iss_dict = {
     'hydro_mode': 2,  # mode for reading in freeze out information
     'music_binary_surface_columns': 36,  # pinned MUSIC writes nQ and nS
-    'afterburner_type': 1,  # 0: PDG_Decay, 1: UrQMD, 2: SMASH
+    'afterburner_type': 1,  # 0: PDG_Decay, 1: UrQMD, 2: SMASH, 3: JAM
     'turn_on_bulk': 0,  # read in bulk viscous pressure
     'turn_on_rhob': 0,  # read in net baryon chemical potential
     'turn_on_diff': 0,  # read in baryon diffusion current
-    'regulateEOS': 1,  # flag to regulate T and mu with pure HRG EOS
+    'regulateEOS': 1,  # regulate T and mu with pure HRG EOS (0 for JAM)
     'include_deltaf_shear': 1,  # include delta f contribution from shear
     'include_deltaf_bulk': 1,  # include delta f contribution from bulk
     'include_deltaf_diffusion':
@@ -551,6 +551,10 @@ iss_dict = {
     'run_smash_in_memory': 0,  # run the SMASH cascade linked into iSS
     'smash_end_time': 8000,  # absolute cascade end time in fm/c
     'smash_seed': -1,  # inherit the resolved iSS seed
+    'run_jam_in_memory': 0,  # run the JAM2 cascade linked into iSS
+    'jam_duration': 8000,  # cascade end time in fm/c, starting at t = 0
+    'jam_max_step': 8000,  # maximum cascade step in fm/c
+    'jam_seed': -1,  # inherit the iSS seed or override with 1 through 900000000
     'use_OSCAR_format': 0,  # output results in OSCAR format
     'use_OSCAR2013': 0,  # use OSCAR 2013 when OSCAR output is enabled
     'use_gzip_format': 0,  # output results in gzip format
@@ -976,7 +980,7 @@ def update_parameters_dict(par_dict_path, ran_seed):
 def configure_afterburner():
     """Set the sampler and analysis options required for the particle handoff."""
     afterburner = str(control_dict['afterburner_type']).lower()
-    sampler_types = {'decay': 0, 'urqmd': 1, 'smash': 2}
+    sampler_types = {'decay': 0, 'urqmd': 1, 'smash': 2, 'jam': 3}
     if afterburner not in sampler_types:
         raise ValueError(f"Unknown afterburner type: {afterburner}")
 
@@ -985,7 +989,7 @@ def configure_afterburner():
     if afterburner == 'smash':
         iss_dict.update({name: int(name == 'use_binary_format')
                          for name in formats})
-        # The pinned iSS interprets EOS 9 as UrQMD regardless of its input flag.
+        # MUSIC EOS 9 uses an UrQMD hadron gas. EOS 91 uses a SMASH hadron gas.
         if music_dict['EOS_to_use'] == 9:
             if 'EOS_to_use' in user_parameter_keys:
                 print("Warning: MUSIC EOS_to_use = 9 is incompatible with SMASH. "
@@ -1004,10 +1008,16 @@ def configure_afterburner():
     iss_dict.update(afterburner_type=sampler_types[afterburner],
                     run_urqmd_in_memory=int(afterburner == 'urqmd'),
                     run_smash_in_memory=int(afterburner == 'smash'),
+                    run_jam_in_memory=int(afterburner == 'jam'),
                     perform_decays=int(afterburner == 'decay'))
+    if afterburner == 'jam':
+        iss_dict['regulateEOS'] = 0
+        if hadronic_afterburner_toolkit_dict['resonance_weak_feed_down_flag']:
+            raise ValueError("JAM analysis requires a JAM weak-decay table "
+                             "when resonance_weak_feed_down_flag is enabled")
     if (afterburner != 'decay' and iss_dict['randomSeed'] == 0
             and iss_dict[f'{afterburner}_seed'] == -1):
-        # Both transports require a positive inherited seed.
+        # All in-memory transports require a positive inherited seed.
         iss_dict['randomSeed'] = 1
     if (iss_dict['MC_sampling'] == 5
             and iss_dict['sample_upto_desired_particle_number'] == 1):
