@@ -82,6 +82,8 @@ Launch a shell with GPU access and the current directory mounted as `/work`
 to run MUSIC. The CUDA images build MUSIC for NVIDIA V100
 (compute capability 7.0) and A100 (8.0) by default.
 Set `music_dict["gpu_backend"] = 3` in your parameter file to use it.
+Use `generate_singularity_jobs.py --gpu` to request GPU resources on
+Wayne State Grid, NERSC, or OSG. [GPU submission examples](../docs/2026-11-30-container-gpu-jobs.md)
 See the [investigation report](../docs/2026-11-27-cuda-container.md) for
 architecture selection and a kernel smoke test.
 

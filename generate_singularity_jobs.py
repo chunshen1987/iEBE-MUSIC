@@ -37,24 +37,32 @@ def account_line(account):
 
 
 def write_script_header(cluster, script, n_threads, event_id, walltime,
-                        working_folder, account=""):
+                        working_folder, account="", gpu=False):
     """This function write the header of the job submission script"""
     mem = 4*n_threads
     if cluster == "wsugrid":
+        if gpu:
+            resources = ("#SBATCH -q gpu\n#SBATCH --constraint=v100\n"
+                         "#SBATCH --gres=gpu:1\n#SBATCH --ntasks=1\n"
+                         f"#SBATCH --cpus-per-task={n_threads}")
+        else:
+            resources = ("#SBATCH -q primary\n"
+                         "#SBATCH --exclude=asx[1-20],wsu[1-67,71-117]\n"
+                         f"#SBATCH -n {n_threads}")
         script.write("""#!/usr/bin/env bash
 #SBATCH --job-name event_{0}
-#SBATCH -q primary
-#SBATCH --exclude=asx[1-20],wsu[1-67,71-117]
+{1}
 {5}#SBATCH -N 1
-#SBATCH -n {1}
 #SBATCH --mem={2:.0f}G
 #SBATCH -t {3:s}
 #SBATCH -e job.err
 #SBATCH -o job.log
 
 cd -- {4:s} || exit $?
-""".format(event_id, n_threads, mem, walltime, quote(working_folder),
+""".format(event_id, resources, mem, walltime, quote(working_folder),
            account_line(account)))
+        if gpu:
+            script.write("module load apptainer || exit $?\n")
     elif cluster == "roihu":
         # the event script is run by the job array (submit_jobArr.script)
         script.write("""#!/usr/bin/env bash
@@ -259,12 +267,18 @@ exec bash submit_job.script
 
 def generate_nersc_mpi_job_script(folder_name, queueName, n_nodes, nTasks,
                                   n_threads, walltime, singularityImage,
-                                  account, launch_folder):
+                                  account, launch_folder, gpu_tasks_per_node=None):
     """This function generates job script for NERSC"""
     working_folder = folder_name
 
     if queueName not in ["regular", "shared"]:
         queueName = "regular"
+    singularityImage = singularityImage.removeprefix("docker://").removeprefix("docker:")
+    resources = "#SBATCH -C cpu"
+    if gpu_tasks_per_node is not None:
+        resources = ("#SBATCH -C gpu\n#SBATCH --gpus-per-task=1\n"
+                     f"#SBATCH --ntasks-per-node={gpu_tasks_per_node}\n"
+                     "#SBATCH --module=gpu")
 
     script = open(path.join(working_folder, "submit_MPI_jobs.script"), "w")
     script.write("""#!/bin/bash -l
@@ -273,7 +287,7 @@ def generate_nersc_mpi_job_script(folder_name, queueName, n_nodes, nTasks,
 #SBATCH -o job.o%j
 #SBATCH -e job.e%j
 #SBATCH --qos={1:s}
-#SBATCH -C cpu
+{8}
 #SBATCH --nodes={2:d}
 #SBATCH --ntasks={3:d}
 #SBATCH --cpus-per-task={5:d}
@@ -295,7 +309,7 @@ mkdir -p "$SCRATCH/RESULTS"
 cp -r temp/* "$SCRATCH/RESULTS/"
 
 """.format(singularityImage, queueName, n_nodes, nTasks, walltime, n_threads,
-           account_line(account), quote(launch_folder)))
+           account_line(account), quote(launch_folder), resources))
     script.close()
 
 
@@ -303,7 +317,7 @@ def generate_event_folders(staging, destination, cluster, job,
                            image, launcher, parameter_file, bayes_file,
                            first_event, n_hydro, n_transport, n_threads, seed,
                            walltime, account, collector, expected_events,
-                           use_cuda):
+                           use_cuda, gpu):
     """Stage the inputs and generate a launcher that publishes one archive."""
     event_folder = staging / f"event_{job}"
     event_folder.mkdir()
@@ -319,7 +333,7 @@ def generate_event_folders(staging, destination, cluster, job,
     else:
         scratch = {"stampede2": "/tmp", "csd3": "/local", "wsugrid": "/tmp"}
         work_path = quote(path.join(scratch.get(cluster, ""), scratch_name))
-        runtime = "singularity exec"
+        runtime = "apptainer exec" if cluster == "wsugrid" and gpu else "singularity exec"
 
     if cluster == "nersc":
         launch = runtime
@@ -339,7 +353,7 @@ def generate_event_folders(staging, destination, cluster, job,
 
     with (event_folder / "submit_job.script").open("w") as script:
         write_script_header(cluster, script, n_threads, job, walltime,
-                            str(launch_folder), account)
+                            str(launch_folder), account, gpu)
         script.write("\nset -e\n")
         if cluster != "wsugrid":
             script.write('cd -- "$(dirname -- "$0")"\n')
@@ -395,6 +409,9 @@ def main():
                         default='SKX',
                         help=('node type or partition (work on stampede2, '
                               'Anvil, CSD3, and Roihu)'))
+    parser.add_argument('--gpu', action='store_true',
+                        help=('request one GPU per simulation on Wayne State Grid, '
+                              'NERSC or OSG (requires MUSIC gpu_backend = 3)'))
     parser.add_argument('-n',
                         '--n_jobs',
                         metavar='',
@@ -476,6 +493,11 @@ def main():
     if cluster not in support_cluster_list:
         parser.error(f"Unknown cluster {args.cluster_name}; choose from "
                      + ", ".join(support_cluster_list))
+    if args.gpu and cluster not in ("wsugrid", "nersc", "osg"):
+        parser.error("--gpu is supported on wsugrid, nersc, and osg")
+    osg_gpu = args.gpu and cluster == "osg"
+    if osg_gpu and args.executeScript:
+        parser.error("OSG GPU jobs use the built-in launcher for checkpoint and result transfer")
     for option in ("n_jobs", "n_hydro_per_job", "n_threads"):
         if getattr(args, option) < 1:
             parser.error(f"--{option} must be positive")
@@ -523,12 +545,25 @@ def main():
                                       args.random_seed)
         walltime = parameters.control_dict["walltime"]
         use_cuda = parameters.music_dict.get("gpu_backend", 0) == 3
+        if args.gpu and not use_cuda:
+            parser.error("--gpu requires music_dict['gpu_backend'] = 3")
         expected_events = args.n_hydro_per_job
         if (parameters.control_dict["initial_state_type"] in
                 ("IPGlasma", "IPGlasma+KoMPoST")
                 and parameters.ipglasma_dict["type"] == "minimumbias"):
             # The inner generator may rescale the number of events.
             expected_events = None
+        if osg_gpu:
+            from Cluster_supports.OSG.generate_submission_script import write_gpu_campaign
+            with staged_job_directory(destination) as staging:
+                write_gpu_campaign(
+                    staging, image, parameter_file, bayes_file, collector,
+                    args.n_jobs, args.n_hydro_per_job, args.n_threads,
+                    args.random_seed, args.job_process_id, expected_events)
+            print(f"Generated {args.n_jobs} container jobs in {destination}")
+            print("Submit with: cd " + quote(str(destination))
+                  + " && condor_submit singularity.submit")
+            return
         with staged_job_directory(destination) as staging:
             shutil.copy2(parameter_file, staging)
             if bayes_file is not None:
@@ -542,7 +577,7 @@ def main():
                     staging, destination, cluster, job, image, launcher,
                     parameter_file, bayes_file, first_event, args.n_hydro_per_job,
                     n_transport, args.n_threads, args.random_seed, walltime, account,
-                    collector, expected_events, use_cuda)
+                    collector, expected_events, use_cuda, args.gpu)
             generate_batch_scripts(staging, destination, cluster, args,
                                    package_root, walltime, account)
         helpers = ["utilities/collect_events_singularity.sh",
@@ -589,10 +624,15 @@ def generate_batch_scripts(staging, destination, cluster_name, args,
             working_folder_name, node_type, n_nodes, n_jobs, tasks_per_node,
             n_threads, wallTime, account, launch_folder)
     elif cluster_name == "nersc":
-        n_nodes, _ = mpi_layout(n_jobs, n_threads, 256)
+        n_nodes, tasks_per_node = mpi_layout(n_jobs, n_threads,
+                                            128 if args.gpu else 256)
+        if args.gpu:
+            tasks_per_node = min(tasks_per_node, 4)
+            n_nodes = (n_jobs + tasks_per_node - 1)//tasks_per_node
         generate_nersc_mpi_job_script(
             working_folder_name, node_type, n_nodes, n_jobs, n_threads,
-            wallTime, args.singularity, account, launch_folder)
+            wallTime, args.singularity, account, launch_folder,
+            tasks_per_node if args.gpu else None)
     elif cluster_name == "csd3":
         generate_csd3_job_array_script(
             working_folder_name, node_type, n_jobs, n_threads, wallTime,

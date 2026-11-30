@@ -41,6 +41,7 @@ class JobGenerationTests(TestCase):
                 "config/parameters_dict_master.py",
                 "Cluster_supports/Anvil/job_MPI_wrapper.py",
                 "Cluster_supports/NERSC/job_MPI_wrapper.py",
+                "Cluster_supports/OSG/generate_submission_script.py",
                 "Cluster_supports/Roihu/collect_results.sh",
                 "Cluster_supports/Roihu/run_apptainer.sh",
                 "Cluster_supports/Stampede2/job_MPI_wrapper.py",
@@ -469,6 +470,97 @@ for event in range(int(start), int(start) + int(count)):
         self.parameters.write_text("control_dict = {'unknown': 42}\n")
         self.assertIn("unknown", self.generate(container=True).stderr)
         self.assertFalse(self.work.exists())
+
+    def test_gpu_resources_and_container_runtime_for_slurm_sites(self):
+        with self.parameters.open("a") as config:
+            config.write("music_dict = {'gpu_backend': 3}\n")
+        self.assert_exit(self.generate("-c", "wsugrid", "--gpu", "-n_th", "6",
+                                       container=True), 0)
+        submit = self.work / "event_0/submit_job.script"
+        text = submit.read_text()
+        for line in ("#SBATCH -q gpu", "#SBATCH --constraint=v100",
+                     "#SBATCH --gres=gpu:1", "#SBATCH --ntasks=1",
+                     "#SBATCH --cpus-per-task=6", "module load apptainer"):
+            self.assertIn(line, text)
+        self.assertNotIn("#SBATCH --exclude", text)
+        self.assertIn("apptainer exec --nv", text)
+        self.assert_exit(self.run_command(["bash", "-n", submit]), 0)
+        sbatch = self.bin / "sbatch"
+        self.write(sbatch, '#!/bin/bash\ntest "$*" = "submit_job.script" || exit 9\n'
+                   'echo "Submitted batch job 123"\n')
+        sbatch.chmod(0o700)
+        self.assert_exit(self.run_command(["bash", self.directory / "submit_all_jobs.sh",
+                                           self.work]), 0)
+        self.assertEqual((self.work / "event_0/job_id").read_text(), "123\n")
+
+        self.work = self.directory / "nersc gpu"
+        self.assert_exit(self.generate("-c", "nersc", "--gpu", "-n", "5",
+                                       "-n_th", "24", "--account", "project_g",
+                                       "-singularity", "docker://example/iebe:cuda",
+                                       container=True), 0)
+        submit = self.work / "submit_MPI_jobs.script"
+        text = submit.read_text()
+        for line in ("#SBATCH -C gpu", "#SBATCH --module=gpu",
+                     "#SBATCH --gpus-per-task=1", "#SBATCH --nodes=2",
+                     "#SBATCH --ntasks=5", "#SBATCH --ntasks-per-node=4",
+                     "#SBATCH --image=docker:example/iebe:cuda",
+                     "#SBATCH -A project_g"):
+            self.assertIn(line, text)
+        self.assertIn("shifter ./run_singularity.sh",
+                      (self.work / "event_0/submit_job.script").read_text())
+        self.assert_exit(self.run_command(["bash", "-n", submit]), 0)
+
+    def test_gpu_request_requires_cuda_backend_and_supported_site(self):
+        result = self.generate("-c", "wsugrid", "--gpu", container=True)
+        self.assert_exit(result, 2)
+        self.assertIn("requires music_dict['gpu_backend'] = 3", result.stderr)
+        self.assertFalse(self.work.exists())
+        result = self.generate("-c", "local", "--gpu", container=True)
+        self.assert_exit(result, 2)
+        self.assertIn("--gpu is supported on wsugrid, nersc, and osg", result.stderr)
+        self.assertFalse(self.work.exists())
+
+    def test_osg_gpu_campaign_preserves_event_ids_and_checkpoints(self):
+        with self.parameters.open("a") as config:
+            config.write("music_dict = {'gpu_backend': 3}\n")
+        self.assert_exit(self.generate("-c", "osg", "--gpu", "-n", "3",
+                                       "-n_hydro", "2", "-id", "7",
+                                       "-seed", "17", "-n_th", "2", "-singularity",
+                                       "docker://example/iebe:cuda", container=True), 0)
+        submit = (self.work / "singularity.submit").read_text()
+        for item in ("universe = container", "container_image = docker://example/iebe:cuda",
+                     "request_gpus = 1", "gpus_minimum_capability = 7.0",
+                     "arguments = parameters.py $(first_event) 2 2 17",
+                     "queue first_event from (\n7\n9\n11\n)",
+                     "transfer_checkpoint_files = checkpoint",
+                     'transfer_output_remaps = "RESULTS.h5=RESULTS_$(Process).h5"'):
+            self.assertIn(item, submit)
+        wrapper = self.work / "run_singularity.sh"
+        wrapper.write_text(wrapper.read_text().replace(
+            "/opt/iEBE-MUSIC/generate_jobs.py", "true"))
+        self.assert_exit(self.run_command(["bash", "-n", wrapper]), 0)
+        native = self.work / "playground/event_0"
+        native.mkdir(parents=True)
+        command = ["bash", wrapper, "parameters.py", "7", "2", "2", "17"]
+        for event in (7, 8):
+            destination = (native if event == 7 else self.work) / f"EVENT_RESULTS_{event}"
+            destination.mkdir()
+            group = f"spvn_results_{event}"
+            with h5py.File(destination / f"{group}.h5", "w") as archive:
+                archive.create_group(group).create_dataset("value", data=event)
+        self.write(native / "submit_job.script",
+                   "touch EVENT_RESULTS_8.tar.gz\nexit 85\n")
+        result = subprocess.run(command, cwd=self.work, capture_output=True, text=True)
+        self.assert_exit(result, 85)
+        self.assertTrue((self.work / "checkpoint/EVENT_RESULTS_8.tar.gz").is_file())
+        self.assertTrue((self.work / "checkpoint/EVENT_RESULTS_7").is_dir())
+        self.write(native / "submit_job.script",
+                   'set -e\ntest -f EVENT_RESULTS_8.tar.gz\n'
+                   'mv ../../EVENT_RESULTS_8 .\n')
+        result = subprocess.run(command, cwd=self.work, capture_output=True, text=True)
+        self.assert_exit(result, 0)
+        with h5py.File(self.work / "RESULTS.h5") as archive:
+            self.assertEqual(set(archive), {"spvn_results_7", "spvn_results_8"})
 
     def test_array_scripts_use_the_published_directory(self):
         for cluster in ("csd3", "roihu"):

@@ -4,8 +4,10 @@
 
 import sys
 from os import path, makedirs
+from pathlib import Path
 import argparse
 import random
+import shutil
 
 FILENAME = "singularity.submit"
 
@@ -88,8 +90,9 @@ queue {2:d}""".format(para_dict_["n_threads"], para_dict_["memory_per_job"],
     script.close()
 
 
-def write_job_running_script(para_dict_):
-    script = open("run_singularity.sh", "w")
+def write_job_running_script(para_dict_, folder=Path(".")):
+    filename = folder / "run_singularity.sh"
+    script = filename.open("w")
     script.write("""#!/usr/bin/env bash
 set -e
 
@@ -125,6 +128,33 @@ args=(-w playground -c OSG -par "$parafile" -id "$processId"
     script.write("""
 "$generator" "${args[@]}"
 
+""")
+    if para_dict_.get("campaign"):
+        expected = para_dict_["expected_events"]
+        expected_arg = "" if expected is None else f" --expected {expected}"
+        script.write("""shopt -s nullglob
+for artifact in checkpoint/EVENT_RESULTS_*; do
+    mv -- "$artifact" playground/event_0/
+done
+if (cd playground/event_0 && bash submit_job.script); then
+""")
+        script.write(f'    exec python3 collect_job_results.py RESULTS.h5 --work playground{expected_arg}\n')
+        script.write("""else
+    status=$?
+    if [ "$status" -eq 85 ]; then
+        mkdir -p checkpoint
+        for artifact in playground/event_0/EVENT_RESULTS_*; do
+            if [ -d "$artifact" ] && [ -f "$artifact.tar.gz" ]; then
+                continue
+            fi
+            mv -- "$artifact" checkpoint/
+        done
+    fi
+    exit "$status"
+fi
+""")
+    else:
+        script.write("""
 checkpoint="EVENT_RESULTS_${processId}.tar.gz"
 if [ -f "$checkpoint" ]; then
     mv -- "$checkpoint" playground/event_0/
@@ -133,6 +163,58 @@ cd playground/event_0
 exec bash submit_job.script
 """)
     script.close()
+    filename.chmod(filename.stat().st_mode | 0o100)
+
+
+def write_gpu_campaign(folder, image, parameter_file, bayes_file, collector,
+                       n_jobs, n_hydro, n_threads, seed, first_event,
+                       expected_events):
+    """Generate a container-universe submit file and its transferred inputs."""
+    shutil.copy2(parameter_file, folder / "parameters.py")
+    shutil.copy2(collector, folder / "collect_job_results.py")
+    inputs = "parameters.py, collect_job_results.py"
+    bayes_arg = ""
+    if bayes_file is not None:
+        shutil.copy2(bayes_file, folder / "bayes.dat")
+        inputs += ", bayes.dat"
+        bayes_arg = " bayes.dat"
+
+    (folder / "log").mkdir()
+    write_job_running_script({
+        "bayesFlag": bayes_file is not None,
+        "campaign": True,
+        "expected_events": expected_events,
+    }, folder)
+    with (folder / FILENAME).open("w") as submit:
+        submit.write(f"""universe = container
+container_image = {image}
+executable = run_singularity.sh
+arguments = parameters.py $(first_event) {n_hydro} {n_threads} {seed}{bayes_arg}
+
+request_cpus = {n_threads}
+request_memory = {4*n_threads} GB
+request_disk = 8 GB
+request_gpus = 1
+gpus_minimum_capability = 7.0
+
+should_transfer_files = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files = {inputs}
+transfer_output_files = RESULTS.h5
+transfer_output_remaps = "RESULTS.h5=RESULTS_$(Process).h5"
+checkpoint_exit_code = 85
+transfer_checkpoint_files = checkpoint
+on_exit_hold = (ExitBySignal == True) || (ExitCode != 0 && ExitCode != 85)
+
+log = log/job.$(Cluster).$(Process).log
+output = log/job.$(Cluster).$(Process).out
+error = log/job.$(Cluster).$(Process).err
+
+queue first_event from (
+""")
+        for job in range(n_jobs):
+            submit.write(f"{first_event + job*n_hydro}\n")
+        submit.write(")\n")
 
 
 def main(para_dict_):
