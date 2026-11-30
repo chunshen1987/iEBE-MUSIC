@@ -4,6 +4,10 @@ ARG POSTERIOR_MIRROR_PLATFORM=linux/amd64
 # Read data from this image without running any of its binaries.
 FROM --platform=${POSTERIOR_MIRROR_PLATFORM} chunshen1987/iebe-music@sha256:9ca34809d755eeecfa89f0169b40779ddc106eb008d246f37876e092b8496711 AS posterior_mirror
 FROM ubuntu:22.04 AS source_cache
+FROM nvidia/cuda:${CUDA_VERSION}-base-ubuntu22.04 AS cuda_runtime
+# Keep the runtime SONAME link and library. The host supplies the NVIDIA driver.
+RUN mkdir /cuda-runtime && cp -a /usr/local/cuda/lib64/libcudart.so.* /cuda-runtime/
+
 FROM ${CUDA_BASE_IMAGE} AS builder
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -59,22 +63,29 @@ RUN set -eu; \
     cp -a "$saved/codes/." codes/; \
     rm -rf "$saved"
 
-FROM nvidia/cuda:${CUDA_VERSION}-base-ubuntu22.04 AS runtime
+FROM ubuntu:22.04 AS runtime
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates curl git hdf5-tools libfftw3-double3 libgfortran5 \
         libgomp1 libgsl27 libstdc++6 python3 time wget zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=cuda_runtime /cuda-runtime/ /usr/local/lib/
 COPY --from=builder /opt/iebe-python /opt/iebe-python
 COPY --from=builder /opt/iEBE-MUSIC /opt/iEBE-MUSIC
 
 ENV HOME=/opt \
     PATH=/opt/iebe-python/bin:${PATH} \
-    PYTHONIOENCODING=utf-8
+    PYTHONIOENCODING=utf-8 \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
 WORKDIR /opt/iEBE-MUSIC
 
 RUN set -eu; \
+    ldconfig; \
+    if ldconfig -p | grep -E '^[[:space:]]+libcuda\.so'; then \
+        echo 'The CUDA driver must be supplied by the host' >&2; exit 1; \
+    fi; \
     for binary in codes/3dMCGlauber_code/3dMCGlb.e codes/ipglasma_code/ipglasma \
         codes/kompost_code/KoMPoST.exe codes/MUSIC_code/MUSIChydro \
         codes/photonEmission_hydroInterface_code/hydro_photonEmission.e \

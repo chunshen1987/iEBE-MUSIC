@@ -442,6 +442,25 @@ for event in range(int(start), int(start) + int(count)):
         (job / "fail-launch").touch()
         self.assert_exit(self.run_command(["bash", script]), 0)
 
+    def test_cuda_container_jobs_bind_host_gpu_for_simulation(self):
+        with self.parameters.open("a") as config:
+            config.write("music_dict = {'gpu_backend': 3}\n")
+        for cluster, runtime in (("wsugrid", "singularity exec"),
+                                 ("roihu", "apptainer exec")):
+            with self.subTest(cluster=cluster):
+                self.work = self.directory / f"{cluster} cuda job"
+                self.assert_exit(self.generate("-c", cluster, container=True), 0)
+                job = self.work / "event_0"
+                lines = (job / "submit_job.script").read_text().splitlines()
+                simulation, = [line for line in lines if line.startswith(runtime)
+                               and "collect_job_results.py" not in line]
+                self.assertIn(" --nv ", simulation)
+                collectors = [line for line in lines if "collect_job_results.py" in line]
+                self.assertTrue(collectors)
+                self.assertTrue(all(" --nv " not in line for line in collectors))
+                self.assert_exit(self.run_command(
+                    ["bash", "-n", job / "submit_job.script"]), 0)
+
     def test_container_validates_parameters_and_required_inputs(self):
         self.image.unlink()
         self.assertIn("Container image not found",

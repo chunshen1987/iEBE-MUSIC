@@ -42,9 +42,9 @@ with CUDA 12.8 from NVIDIA's RHEL 9 repository. Its runtime includes Open MPI
 and the matching `cuda-cudart` package. The tested Linux/amd64 image had 846 MB
 of compressed OCI layers. [OSG size measurements](../docs/2026-11-29-osg-image-size.md)
 
-The slim Ubuntu CUDA build compiles MUSIC in NVIDIA's CUDA 12.8.2 development
-image and ships it in the matching Ubuntu 22.04 `base` image. The tested
-Linux/amd64 runtime image had 533 MB of compressed OCI layers. [NVIDIA RHEL 9 packages](https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/) · [Size measurements and runtime checks](../docs/2026-11-29-cuda-image-size.md)
+The slim Ubuntu CUDA build compiles MUSIC with NVIDIA CUDA 12.8.2 and copies
+`libcudart` into a plain Ubuntu 22.04 runtime. Both CUDA images use the host's
+NVIDIA driver libraries. [NVIDIA driver compatibility matrix](https://docs.nvidia.com/datacenter/tesla/drivers/latest/cuda-toolkit-driver-and-architecture-matrix.html) · [Driver passthrough verification](../docs/2026-11-30-cuda-host-driver.md)
 
 ```bash
 docker build --build-arg IEBE_MUSIC_REF=devGPU \
@@ -67,6 +67,15 @@ can expose the GPU to either runtime. [NVIDIA Container Toolkit](https://docs.nv
 ```bash
 docker run --rm --gpus all iebe-music:osg-cuda-local nvidia-smi
 docker run --rm --gpus all iebe-music:ubuntu-cuda-local nvidia-smi
+```
+
+On a cluster, run inside a GPU allocation. Generated Apptainer and
+Singularity jobs add `--nv` when the effective MUSIC `gpu_backend` is `3`.
+For a manual launch, use the same option to bind the GPU devices and the host
+driver libraries. [Apptainer GPU support](https://apptainer.org/docs/user/main/gpu.html)
+
+```bash
+apptainer exec --nv iebe-music.sif nvidia-smi
 ```
 
 Launch a shell with GPU access and the current directory mounted as `/work`

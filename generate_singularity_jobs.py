@@ -302,7 +302,8 @@ cp -r temp/* "$SCRATCH/RESULTS/"
 def generate_event_folders(staging, destination, cluster, job,
                            image, launcher, parameter_file, bayes_file,
                            first_event, n_hydro, n_transport, n_threads, seed,
-                           walltime, account, collector, expected_events):
+                           walltime, account, collector, expected_events,
+                           use_cuda):
     """Stage the inputs and generate a launcher that publishes one archive."""
     event_folder = staging / f"event_{job}"
     event_folder.mkdir()
@@ -311,15 +312,20 @@ def generate_event_folders(staging, destination, cluster, job,
     if cluster == "roihu":
         work_path = ('"${TMPDIR:?TMPDIR is required on Roihu}"/'
                      + quote(scratch_name))
-        runtime = ('apptainer exec --bind="/scratch,/projappl,$TMPDIR" '
-                   + quote(image))
+        runtime = 'apptainer exec --bind="/scratch,/projappl,$TMPDIR"'
     elif cluster == "nersc":
         work_path = quote(scratch_name)
         runtime = "shifter"
     else:
         scratch = {"stampede2": "/tmp", "csd3": "/local", "wsugrid": "/tmp"}
         work_path = quote(path.join(scratch.get(cluster, ""), scratch_name))
-        runtime = f"singularity exec {quote(image)}"
+        runtime = "singularity exec"
+
+    if cluster == "nersc":
+        launch = runtime
+    else:
+        launch = f"{runtime}{' --nv' if use_cuda else ''} {quote(image)}"
+        runtime = f"{runtime} {quote(image)}"
 
     arguments = [
         quote("./" + launcher.name), '"$work"', quote(parameter_file.name),
@@ -342,7 +348,7 @@ if [ -s {output} ] && {collect}; then
     exit 0
 fi
 work={work_path}
-{runtime} {" ".join(arguments)}
+{launch} {" ".join(arguments)}
 {collect} --work "$work"
 """)
 
@@ -516,6 +522,7 @@ def main():
         parameters = check_parameters(package_root, parameter_file, bayes_file,
                                       args.random_seed)
         walltime = parameters.control_dict["walltime"]
+        use_cuda = parameters.music_dict.get("gpu_backend", 0) == 3
         expected_events = args.n_hydro_per_job
         if (parameters.control_dict["initial_state_type"] in
                 ("IPGlasma", "IPGlasma+KoMPoST")
@@ -535,7 +542,7 @@ def main():
                     staging, destination, cluster, job, image, launcher,
                     parameter_file, bayes_file, first_event, args.n_hydro_per_job,
                     n_transport, args.n_threads, args.random_seed, walltime, account,
-                    collector, expected_events)
+                    collector, expected_events, use_cuda)
             generate_batch_scripts(staging, destination, cluster, args,
                                    package_root, walltime, account)
         helpers = ["utilities/collect_events_singularity.sh",

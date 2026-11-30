@@ -46,7 +46,9 @@ COPY --from=cuda_builder /opt/iEBE-MUSIC /opt/iEBE-MUSIC
 
 ENV HOME=/opt \
     PATH=/opt/iebe-python/bin:/usr/lib64/openmpi/bin:${PATH} \
-    PYTHONIOENCODING=utf-8
+    PYTHONIOENCODING=utf-8 \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
 WORKDIR /opt
 
 RUN --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh check_runtime cuda
