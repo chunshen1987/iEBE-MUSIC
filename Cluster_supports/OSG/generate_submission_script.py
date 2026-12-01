@@ -3,96 +3,120 @@
 
 
 import sys
-from os import path, makedirs
+from os import path
 from pathlib import Path
 import argparse
-import random
 from shlex import quote
 import shutil
 
 FILENAME = "singularity.submit"
 
-def print_usage():
-    """This function prints out help messages"""
-    print("Usage: {} ".format(sys.argv[0].split("/")[-1])
-          + "Njobs Nevents_per_job N_threads SingularityImage ParameterFile "
-          + "jobId [bayes_file]")
+
+def resolve_osg_image(image):
+    """Translate an OSDF storage path into a URL usable by the worker."""
+    if image.startswith("/ospool/"):
+        image = "osdf://" + image
+    elif image.startswith("stash:///"):
+        image = "osdf://" + image[len("stash://"):]
+    if (not any(char.isspace() for char in image)
+            and not any(token in image for token in ('"', "#", "$("))
+            and image.startswith(("osdf:///", "/cvmfs/"))
+            and not image.startswith("osdf:////") and not image.endswith("/")):
+        return image
+    raise ValueError(
+        "OSG requires an osdf:/// image URL, an /ospool/ storage path, "
+        "or a pre-staged /cvmfs/ image. Stage your .sif in your OSDF data "
+        "directory before submitting. Convert docker:// images with apptainer pull."
+    )
 
 
-def write_submission_script(para_dict_):
-    jobName = "iEBEMUSIC_{}".format(para_dict_["job_name"])
-    random_seed = random.SystemRandom().randint(0, 10000000)
-    imagePathHeader = "osdf://"
-    script = open(FILENAME, "w")
-    if para_dict_["bayesFlag"]:
-        script.write("""universe = vanilla
-executable = run_singularity.sh
-arguments = {0} $(Process) {1} {2} {3} {4}
-""".format(para_dict_["param_file"], para_dict_["n_events_per_job"],
-           para_dict_["n_threads"], random_seed, para_dict_["bayes_file"]))
-    else:
-        script.write("""universe = vanilla
-executable = run_singularity.sh
-arguments = {0} $(Process) {1} {2} {3}
-""".format(para_dict_["param_file"], para_dict_["n_events_per_job"],
-           para_dict_["n_threads"], random_seed))
-    script.write("""
-JobBatchName = {0}
+def container_submit_header(image):
+    header = f"universe = container\ncontainer_image = {image}\n"
+    if image.startswith("/cvmfs/"):
+        header += "transfer_container = False\n"
+    return header
 
+
+def submit_file_argument(filename):
+    """Quote the worker-side filename using HTCondor's argument syntax."""
+    basename = Path(filename).name.replace("'", "''").replace('"', '""')
+    return f"'{basename}'"
+
+
+def validate_campaign_filenames(parameter_file, bayes_file):
+    reserved = {
+        FILENAME, "run_singularity.sh", "collect_job_results.py", "log",
+        "playground", "checkpoint", "RESULTS.h5"
+    }
+    for filename in (parameter_file, bayes_file):
+        if filename is None:
+            continue
+        if filename.name in reserved:
+            raise ValueError(f"Conflicting OSG job input name: {filename.name}")
+        reserved.add(filename.name)
+
+
+def write_submission_script(folder,
+                            image,
+                            parameter_file,
+                            bayes_file,
+                            n_jobs,
+                            n_hydro,
+                            n_threads,
+                            seed,
+                            job_name,
+                            memory,
+                            first_event,
+                            *,
+                            gpu=False):
+    arguments = (f"{submit_file_argument(parameter_file)} $(first_event) "
+                 f"{n_hydro} {n_threads} {seed}")
+    inputs = [parameter_file]
+    if bayes_file is not None:
+        inputs.append(bayes_file)
+        arguments += " " + submit_file_argument(bayes_file)
+    inputs.append("collect_job_results.py")
+
+    with (folder/FILENAME).open("w") as submit:
+        submit.write(container_submit_header(image))
+        submit.write(f"""executable = run_singularity.sh
+arguments = "{arguments}"
+JobBatchName = iEBEMUSIC_{job_name}
++JobDurationCategory = "Medium"
+
+request_cpus = {n_threads}
+request_memory = {memory} GB
+request_disk = 4 GB
+""")
+        if gpu:
+            submit.write("request_gpus = 1\ngpus_minimum_capability = 7.0\n")
+        submit.write(f"""
 should_transfer_files = YES
-WhenToTransferOutput = ON_EXIT
-
-+SingularityImage = "{1}"
-Requirements = SINGULARITY_CAN_USE_SIF && StringListIMember("stash", HasFileTransferPluginMethods)
-""".format(jobName, imagePathHeader + para_dict_["singularity_image_path"]))
-
-    if para_dict_['bayesFlag']:
-        script.write("""
-transfer_input_files = {0}, {1}
-""".format(para_dict_['param_file'], para_dict_['bayes_file']))
-    else:
-        script.write("""
-transfer_input_files = {0}
-""".format(para_dict_['param_file']))
-
-    script.write(
-            "transfer_checkpoint_files = playground/event_0/EVENT_RESULTS_$(Process).tar.gz\n")
-
-    script.write("""
-transfer_output_files = playground/event_0/EVENT_RESULTS_$(Process)/spvn_results_$(Process).h5
-
-error = log/job.$(Cluster).$(Process).error
-output = log/job.$(Cluster).$(Process).output
-log = log/job.$(Cluster).$(Process).log
-
-#+JobDurationCategory = "Long"
-max_idle = 1000
-
-# remove the failed jobs
-periodic_remove = (ExitCode == 73)
-
-# auto release hold jobs if they are caused by data transfer issues on OSG
-periodic_release = ((HoldReasonCode == 13 || HoldReasonCode == 26) && (time() - EnteredCurrentStatus) > 1200 )
-
+when_to_transfer_output = ON_EXIT
+transfer_input_files = {", ".join(inputs)}
+transfer_output_files = RESULTS.h5
+transfer_output_remaps = "RESULTS.h5=RESULTS_$(Process).h5"
 checkpoint_exit_code = 85
+transfer_checkpoint_files = checkpoint
 
-# Send the job to Held state on failure.
+log = log/job.$(Cluster).$(Process).log
+output = log/job.$(Cluster).$(Process).output
+error = log/job.$(Cluster).$(Process).error
+
+max_idle = 1000
+periodic_remove = (ExitCode == 73)
+periodic_release = ((HoldReasonCode == 13 || HoldReasonCode == 26) && (time() - EnteredCurrentStatus) > 1200 )
 on_exit_hold = (ExitBySignal == True) || (ExitCode != 0 && ExitCode != 73)
 
-# The below are good base requirements for first testing jobs on OSG,
-# if you don't have a good idea of memory and disk usage.
-request_cpus = {0:d}
-request_memory = {1:d} GB
-request_disk = 2 GB
-
-# Queue one job with the above specifications.
-queue {2:d}""".format(para_dict_["n_threads"], para_dict_["memory_per_job"],
-                      para_dict_["n_jobs"]))
-    script.close()
+queue first_event from (
+""")
+        for job in range(n_jobs):
+            submit.write(f"{first_event + job*n_hydro}\n")
+        submit.write(")\n")
 
 
-def write_job_running_script(para_dict_, folder=Path(".")):
-    filename = folder / "run_singularity.sh"
+def write_job_running_script(folder, has_bayes, expected_events):
+    filename = folder/"run_singularity.sh"
     script = filename.open("w")
     script.write("""#!/usr/bin/env bash
 set -e
@@ -124,23 +148,22 @@ args=(-w playground -c OSG -par "$parafile" -id "$processId"
       -n_th "$nthreads" "$transport_flag" "$nthreads" -n_hydro "$nHydroEvents"
       -seed "$seed" --nocopy --continueFlag)
 """)
-    if para_dict_["bayesFlag"]:
+    if has_bayes:
         script.write('args+=(-b "$6")\n')
+    expected_arg = "" if expected_events is None else f" --expected {expected_events}"
     script.write("""
 "$generator" "${args[@]}"
 
-""")
-    if para_dict_.get("campaign"):
-        expected = para_dict_["expected_events"]
-        expected_arg = "" if expected is None else f" --expected {expected}"
-        script.write("""shopt -s nullglob
+shopt -s nullglob
 for artifact in checkpoint/EVENT_RESULTS_*; do
     mv -- "$artifact" playground/event_0/
 done
 if (cd playground/event_0 && bash submit_job.script); then
 """)
-        script.write(f'    exec python3 collect_job_results.py RESULTS.h5 --work playground{expected_arg}\n')
-        script.write("""else
+    script.write(
+        f'    exec python3 collect_job_results.py RESULTS.h5 --work playground{expected_arg}\n'
+    )
+    script.write("""else
     status=$?
     if [ "$status" -eq 85 ]; then
         mkdir -p checkpoint
@@ -154,86 +177,45 @@ if (cd playground/event_0 && bash submit_job.script); then
     exit "$status"
 fi
 """)
-    else:
-        script.write("""
-checkpoint="EVENT_RESULTS_${processId}.tar.gz"
-if [ -f "$checkpoint" ]; then
-    mv -- "$checkpoint" playground/event_0/
-fi
-cd playground/event_0
-exec bash submit_job.script
-""")
     script.close()
     filename.chmod(filename.stat().st_mode | 0o100)
 
 
-def write_gpu_campaign(folder,
-                       image,
-                       has_bayes,
-                       collector,
-                       n_jobs,
-                       n_hydro,
-                       n_threads,
-                       seed,
-                       first_event,
-                       expected_events,
-                       *,
-                       job_name=None,
-                       memory_per_job=None):
+def write_campaign(folder,
+                   image,
+                   parameter_file,
+                   bayes_file,
+                   collector,
+                   n_jobs,
+                   n_hydro,
+                   n_threads,
+                   seed,
+                   first_event,
+                   expected_events,
+                   *,
+                   gpu=False,
+                   job_name="test",
+                   memory_per_job=None):
     """Write a container submit file and launcher for the staged parameters."""
-    shutil.copy2(collector, folder / "collect_job_results.py")
-    inputs = "parameters.py, collect_job_results.py"
-    bayes_arg = ""
-    if has_bayes:
-        inputs += ", bayes.dat"
-        bayes_arg = " bayes.dat"
-
-    (folder / "log").mkdir()
-    write_job_running_script({
-        "bayesFlag": has_bayes,
-        "campaign": True,
-        "expected_events": expected_events,
-    }, folder)
+    shutil.copy2(collector, folder/"collect_job_results.py")
+    (folder/"log").mkdir()
+    write_job_running_script(folder, bayes_file is not None, expected_events)
     memory = 4*n_threads if memory_per_job is None else memory_per_job
-    with (folder/FILENAME).open("w") as submit:
-        submit.write(f"""universe = container
-container_image = {image}
-executable = run_singularity.sh
-arguments = parameters.py $(first_event) {n_hydro} {n_threads} {seed}{bayes_arg}
-""")
-        if job_name is not None:
-            submit.write(f"JobBatchName = iEBEMUSIC_{job_name}\n")
-        if image.startswith("/cvmfs/"):
-            submit.write("transfer_container = False\n")
-
-        submit.write(f"""
-request_cpus = {n_threads}
-request_memory = {memory} GB
-request_disk = 8 GB
-request_gpus = 1
-gpus_minimum_capability = 7.0
-
-should_transfer_files = YES
-when_to_transfer_output = ON_EXIT
-transfer_input_files = {inputs}
-transfer_output_files = RESULTS.h5
-transfer_output_remaps = "RESULTS.h5=RESULTS_$(Process).h5"
-checkpoint_exit_code = 85
-transfer_checkpoint_files = checkpoint
-on_exit_hold = (ExitBySignal == True) || (ExitCode != 0 && ExitCode != 85)
-
-log = log/job.$(Cluster).$(Process).log
-output = log/job.$(Cluster).$(Process).out
-error = log/job.$(Cluster).$(Process).err
-
-queue first_event from (
-""")
-        for job in range(n_jobs):
-            submit.write(f"{first_event + job*n_hydro}\n")
-        submit.write(")\n")
+    write_submission_script(folder,
+                            image,
+                            parameter_file.name,
+                            bayes_file.name if bayes_file is not None else None,
+                            n_jobs,
+                            n_hydro,
+                            n_threads,
+                            seed,
+                            job_name,
+                            memory,
+                            first_event,
+                            gpu=gpu)
 
 
-def generate_gpu_jobs(args):
+def generate_jobs(args):
     """Validate and stage the campaign for the standalone OSG CLI."""
     root = Path(__file__).resolve().parents[2]
     # Direct script execution puts Cluster_supports/OSG on the import path.
@@ -242,74 +224,48 @@ def generate_gpu_jobs(args):
                                            stage_container_parameters)
     from utilities.job_generation import staged_job_directory
 
-    if not args.param_file or not args.singularity_image_path:
-        raise ValueError(
-            "--gpu requires --param_file and --singularity_image_path")
-    for option in ("n_jobs", "n_events_per_job", "n_threads", "memory_per_job"):
-        value = getattr(args, option)
-        if value is not None and value < 1:
-            raise ValueError(f"--{option} must be positive")
-    first_event = args.job_process_id if args.job_process_id is not None else 0
-    if first_event < 0:
-        raise ValueError("--job_process_id must be nonnegative")
-    if args.random_seed is not None and args.random_seed < 0:
-        raise ValueError("--random_seed must be nonnegative")
-    if "\n" in args.job_name or "\r" in args.job_name:
-        raise ValueError("--job_name must be on one line")
-
-    image = args.singularity_image_path
-    if "\n" in image or "\r" in image:
-        raise ValueError("--singularity_image_path must be on one line")
-    if "://" not in image and not image.startswith("/cvmfs/"):
-        image = str(Path(image).absolute())
-        if not Path(image).is_file():
-            raise FileNotFoundError(f"Container image not found: {image}")
+    if not args.param_file:
+        raise ValueError("--param_file is required")
 
     parameter_file = Path(args.param_file).absolute()
     bayes_file = Path(args.bayes_file).absolute() if args.bayes_file else None
+    validate_campaign_filenames(parameter_file, bayes_file)
     for filename in (parameter_file, bayes_file):
         if filename is not None and not filename.is_file():
             raise FileNotFoundError(f"Input file not found: {filename}")
-    seed = args.random_seed
-    if seed is None:
-        seed = random.SystemRandom().randint(0, 10000000)
-    destination = Path(path.abspath(args.working_folder_name or "osg_gpu"))
+    destination = Path(path.abspath(args.working_folder_name))
+    if destination.resolve() == Path.cwd():
+        raise ValueError(
+            "--working_folder_name must point to a separate campaign directory")
     with staged_job_directory(destination) as staging:
-        parameters, _, staged_bayes = stage_container_parameters(root,
-                                                                 staging,
-                                                                 parameter_file,
-                                                                 bayes_file,
-                                                                 seed,
-                                                                 gpu=True,
-                                                                 osg_gpu=True)
-        write_gpu_campaign(staging,
-                           image,
-                           staged_bayes is not None,
-                           root/"utilities/collect_job_results.py",
-                           args.n_jobs,
-                           args.n_events_per_job,
-                           args.n_threads,
-                           seed,
-                           first_event,
-                           expected_hydro_events(parameters,
-                                                 args.n_events_per_job),
-                           job_name=args.job_name,
-                           memory_per_job=args.memory_per_job)
-    print(f"Generated {args.n_jobs} GPU jobs in {destination}")
+        parameters, staged_parameters, staged_bayes = stage_container_parameters(
+            root,
+            staging,
+            parameter_file,
+            bayes_file,
+            args.random_seed,
+            gpu=args.gpu)
+        write_campaign(staging,
+                       args.singularity_image_path,
+                       staged_parameters,
+                       staged_bayes,
+                       root/"utilities/collect_job_results.py",
+                       args.n_jobs,
+                       args.n_events_per_job,
+                       args.n_threads,
+                       args.random_seed,
+                       args.job_process_id,
+                       expected_hydro_events(parameters, args.n_events_per_job),
+                       gpu=args.gpu,
+                       job_name=args.job_name,
+                       memory_per_job=args.memory_per_job)
+    print(f"Generated {args.n_jobs} jobs in {destination}")
     print(
         f"Submit with: cd {quote(str(destination))} && condor_submit {FILENAME}"
     )
 
 
-def main(para_dict_):
-    write_submission_script(para_dict_)
-    write_job_running_script(para_dict_)
-    logFolderName = "log"
-    if not path.exists(logFolderName):
-        makedirs(logFolderName)
-
-
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(
         description='Welcome to OSG script for the iEBE-MUSIC framework',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -317,20 +273,22 @@ if __name__ == "__main__":
     parser.add_argument(
         '--gpu',
         action='store_true',
+        default=False,
         help='request one GPU per job and set MUSIC GPU parameters')
     parser.add_argument('-w',
                         '--working_folder_name',
-                        help='GPU campaign directory (defaults to osg_gpu)')
-    parser.add_argument(
-        '-id',
-        '--job_process_id',
-        type=int,
-        help='first hydro event ID (defaults to 0 for GPU jobs)')
-    parser.add_argument(
-        '-seed',
-        '--random_seed',
-        type=int,
-        help='base random seed (GPU only, randomly chosen by default)')
+                        default='osg_gpu',
+                        help='campaign directory')
+    parser.add_argument('-id',
+                        '--job_process_id',
+                        type=int,
+                        default=0,
+                        help='first hydro event ID')
+    parser.add_argument('-seed',
+                        '--random_seed',
+                        type=int,
+                        default=0,
+                        help='base random seed')
     parser.add_argument('-n',
                         '--n_jobs',
                         metavar='',
@@ -354,7 +312,7 @@ if __name__ == "__main__":
                         metavar='',
                         type=str,
                         default="",
-                        help='CPU OSDF path or GPU container image URL or path')
+                        help='OSDF image URL, /ospool/ path, or /cvmfs/ image')
     parser.add_argument('-param',
                         '--param_file',
                         metavar='',
@@ -378,7 +336,7 @@ if __name__ == "__main__":
         '--memory_per_job',
         metavar='',
         type=int,
-        help='memory per job in GB (defaults to 2 for CPU, 4 per thread for GPU)'
+        help='memory per job in GB (defaults to 4 per thread)'
     )
 
     if len(sys.argv) < 2:
@@ -386,21 +344,24 @@ if __name__ == "__main__":
         exit(0)
 
     args = parser.parse_args()
-    if args.gpu:
-        try:
-            generate_gpu_jobs(args)
-        except (OSError, ValueError, SyntaxError) as error:
-            parser.error(str(error))
-        sys.exit(0)
-    if (args.working_folder_name is not None or args.job_process_id is not None
-            or args.random_seed is not None):
-        parser.error("-w, -id and -seed require --gpu")
+    try:
+        args.singularity_image_path = resolve_osg_image(
+            args.singularity_image_path)
+        for option in ("n_jobs", "n_events_per_job", "n_threads",
+                       "memory_per_job"):
+            value = getattr(args, option)
+            if value is not None and value < 1:
+                raise ValueError(f"--{option} must be positive")
+        if args.job_process_id < 0:
+            raise ValueError("--job_process_id must be nonnegative")
+        if args.random_seed < 0:
+            raise ValueError("--random_seed must be nonnegative")
+        if "\n" in args.job_name or "\r" in args.job_name:
+            raise ValueError("--job_name must be on one line")
+        generate_jobs(args)
+    except (OSError, ValueError, SyntaxError) as error:
+        parser.error(str(error))
 
-    para_dict = vars(args)
-    if para_dict["memory_per_job"] is None:
-        para_dict["memory_per_job"] = 2
-    para_dict["bayesFlag"] = False
-    if para_dict["bayes_file"] != "":
-        para_dict["bayesFlag"] = True
 
-    main(para_dict)
+if __name__ == "__main__":
+    main()

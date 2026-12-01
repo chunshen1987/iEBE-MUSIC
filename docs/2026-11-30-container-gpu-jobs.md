@@ -27,7 +27,7 @@ python3 generate_singularity_jobs.py -c nersc --gpu --account YOUR_GPU_PROJECT \
     -n 4 -n_th 16 -w nersc_gpu
 
 python3 generate_singularity_jobs.py -c osg --gpu \
-    -par parameters.py -singularity docker://chunshen1987/iebe-music:osg-cuda-devGPU \
+    -par parameters.py -singularity osdf:///ospool/ap40/data/USERNAME/images/iebe-music-cuda-v1.sif \
     -n 4 -w osg_gpu
 ```
 
@@ -37,31 +37,79 @@ wrapper stages event artifacts for HTCondor's exit-85 checkpoint transfer,
 restores them before simulation on restart, and returns a combined
 `RESULTS_<process>.h5` on success. [HTCondor submit-file reference](https://htcondor.readthedocs.io/en/25.0/man-pages/condor_submit.html)
 
-## Generate GPU jobs with the OSG script
+## Stage a container in OSDF
 
-From the repository root, generate a campaign for a CUDA-enabled SIF staged in OSDF.
-Replace the example URL with the URL for your image.
+On your OSPool Access Point, replace `ap40` with your assigned Access Point
+and use the CUDA image tag you want to run. Give each build a new SIF
+filename because OSDF caches images by path. For a project origin, use the
+URL listed for that origin in the access-point map.
+[OSPool OSDF storage paths and URLs](https://portal.osg-htc.org/documentation/htc_workloads/managing_data/osdf/)
+
+```bash
+ap=ap40
+image_dir="/ospool/${ap}/data/${USER}/images"
+image_name=iebe-music-cuda-v1.sif
+mkdir -p "$image_dir" "$HOME/tmp"
+
+cuda_tag=osg-cuda-devGPU  # Set this to your published CUDA tag.
+TMPDIR="$HOME/tmp" APPTAINER_TMPDIR="$HOME/tmp" APPTAINER_CACHEDIR="$HOME/tmp" \
+    apptainer pull "$image_dir/$image_name" "docker://chunshen1987/iebe-music:$cuda_tag"
+```
+
+If you already have a Linux x86-64 SIF on your workstation, create the
+destination directory on the Access Point as above, then upload the file
+from your workstation.
+[OSPool file upload guide](https://portal.osg-htc.org/documentation/htc_workloads/managing_data/scp/)
+
+```bash
+scp /path/to/iebe-music-cuda-v1.sif \
+    USERNAME@ap40.uw.osg-htc.org:/ospool/ap40/data/USERNAME/images/
+```
+
+## Generate and submit OSG jobs
+
+On the Access Point, run from an iEBE-MUSIC checkout under your home
+directory. Reuse `image_dir` and `image_name` from the staging commands.
 
 ```bash
 python3 Cluster_supports/OSG/generate_submission_script.py --gpu \
-    -param parameters.py -singularity osdf:///ospool/your-path/iebe-music-cuda.sif \
-    -n 4 -nev 2 -nth 2 -jobid hydro_gpu -id 0 -seed 17 -w osg_gpu
-cd osg_gpu
-condor_submit singularity.submit
+    -param parameters.py -singularity "osdf://$image_dir/$image_name" \
+    -n 1 -nev 2 -nth 2 -jobid hydro_gpu -id 0 -seed 17 -w osg_gpu_osdf
+cd osg_gpu_osdf && condor_submit singularity.submit
 ```
 
 The OSG script writes the submit file, launcher, staged input files, and
-log directory under `-w` (default `osg_gpu`). GPU mode accepts an OSDF
-URL, an existing local SIF, a CVMFS image path, or a `docker://` image
-reference. For a CVMFS path, it tells HTCondor to use the pre-staged image.
+log directory under `-w` (default `osg_gpu`). Both OSG GPU entry points and
+the standalone CPU generator write `universe = container` and
+`container_image = osdf:///...` for OSDF images. You can pass the equivalent
+`/ospool/...` path when it matches the URL's path. An explicit OSDF URL
+also works for other namespaces. A pre-staged `/cvmfs/...` image uses
+`transfer_container = False`. Local SIF paths and registry references
+are rejected with staging instructions. HTCondor still transfers the
+small job inputs, checkpoints, and results.
 [OSPool container guide](https://portal.osg-htc.org/documentation/htc_workloads/using_software/containers/)
 
-Each slot requests one GPU, the specified number of CPUs, and 4 GB of
-host RAM per CPU by default. Use `-mem` to set the total host RAM per
-slot and `-bayes` to stage a Bayesian parameter file. The example queues
-event starts 0, 2, 4, and 6. The native OSG generator adds each slot's
-starting event ID to the base seed. If `-seed` is omitted, the script
-generates a base seed and records it in the submit file.
+The standalone CPU and GPU modes share a submit template, launcher, and
+collector. Each worker receives the user parameter and Bayesian files
+under their original basenames. For the same inputs, `--gpu` adds two
+submit directives, `request_gpus` and `gpus_minimum_capability`, and
+applies the MUSIC overrides described above to the staged inputs.
+Both modes declare `+JobDurationCategory = "Medium"` and use `max_idle = 1000`,
+remove jobs with exit code 73, auto-release holds with reason code 13 or
+26 after 1,200 seconds, and hold signal exits or nonzero exits other than
+73. Exit 85 triggers HTCondor's checkpoint transfer. Job logs use the
+same `.log`, `.output`, and `.error` suffixes in both modes.
+[HTCondor submit-file reference](https://htcondor.readthedocs.io/en/25.0/man-pages/condor_submit.html)
+
+Both modes request the specified number of CPUs and default to 4 GB of
+host RAM per CPU. Use `-mem` to set the total host RAM per slot. Each
+slot uses the same checkpoint directory and returns a combined
+`RESULTS_<process>.h5`. The standalone generator defaults to event ID
+0 and base seed 0. With `-n 4` and `-nev 2`, the submit file queues event
+starts 0, 2, 4, and 6 as `$(first_event)`. The native OSG generator
+adds each slot's starting event ID to the base seed. Use `-seed` to
+choose a different base seed and `-w` to generate both versions in
+separate campaign directories.
 
 ## Verification
 
@@ -81,9 +129,23 @@ generates a base seed and records it in the submit file.
   values, the standalone OSG path passed backend 3 and FP32 to the native
   generator's `MUSIC/music_input_mode_2`. The check used seed 17, event
   start 7, and the test suite's stub package tree.
-- The framework suite passed 38 tests and 34 subtests with
+- Verified that both GPU entry points reject local and Docker image paths
+  before publishing the campaign. Generated submit files from an OSDF URL,
+  an `/ospool/` path, and a pre-staged CVMFS path using test fixtures.
+- Compared CPU and GPU submit directives, including all four job policies
+  and the log paths. Both submit files used the original parameter
+  basename with spaces. A stub job propagated exit 73 through the GPU
+  launcher, and the exit-85 checkpoint recovery test still passed.
+- Verified both GPU entry points preserve a Bayesian filename with spaces
+  through staging and argument generation. With `-w`, `-id`, and
+  `-seed` present, omitting `--gpu` generated a CPU campaign. A trailing
+  `--gpu` generated a GPU campaign.
+- Compared the complete submit files from both standalone modes using the
+  same inputs. The two GPU directives were the only differences. The
+  launchers and collectors matched byte for byte. Both submit files set
+  the duration category to `Medium`.
+- The framework suite passed 39 tests and 36 subtests with
   `TMPDIR=/private/tmp python3 -m pytest -q` on macOS. The explicit
   temporary directory avoids the alternate path spelling that affected
   the JAM table symlink assertion in the default environment.
-- Actual scheduler submission and GPU binding on the three sites remain
-  unverified.
+- Live OSDF access, scheduler submission, and GPU binding remain unverified.

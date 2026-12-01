@@ -394,13 +394,11 @@ Path("results/HBT_test.dat").write_text("1 2")
         self.assertTrue((self.job /
                          "EVENT_RESULTS_0/photon_results_0/test_Spvn.dat").is_file())
 
-    def test_osg_wrapper_places_flat_checkpoint_before_entering_job(self):
-        self.write("EVENT_RESULTS_3.tar.gz", "checkpoint fixture")
+    def test_osg_wrapper_restages_checkpoint_after_restart(self):
+        self.write("checkpoint/EVENT_RESULTS_3.tar.gz", "checkpoint fixture")
         self.write("playground/event_0/submit_job.script",
                    'test -f EVENT_RESULTS_3.tar.gz || exit 9\nexit 85\n')
-        with working_directory(self.job):
-            generate_submission_script.write_job_running_script(
-                {"bayesFlag": False})
+        generate_submission_script.write_job_running_script(self.job, False, 1)
         wrapper = self.job / "run_singularity.sh"
         wrapper.write_text(wrapper.read_text().replace(
             "/opt/iEBE-MUSIC/generate_jobs.py", "true"))
@@ -408,4 +406,5 @@ Path("results/HBT_test.dat").write_text("1 2")
             ["bash", str(wrapper), "params.py", "3", "1", "2", "17"],
             cwd=self.job, text=True, capture_output=True, check=False)
         self.assert_exit(result, 85)
-        self.assertFalse((self.job / "EVENT_RESULTS_3.tar.gz").exists())
+        path = self.job / "checkpoint/EVENT_RESULTS_3.tar.gz"
+        self.assertEqual(path.read_text(), "checkpoint fixture")

@@ -380,13 +380,11 @@ def stage_container_parameters(code_package_path,
                                bayes_file,
                                seed,
                                *,
-                               gpu=False,
-                               osg_gpu=False):
+                               gpu=False):
     """Validate model inputs and stage the settings used inside the container."""
     master = load_parameter_master(code_package_path)
     master.update_parameters_dict(str(parameter_file), seed)
-    staged_parameters = staging/("parameters.py"
-                                 if osg_gpu else parameter_file.name)
+    staged_parameters = staging/parameter_file.name
     if gpu:
         gpu_settings = {"gpu_float": 1}
         if ("gpu_backend" not in master.user_parameter_keys
@@ -404,7 +402,7 @@ def stage_container_parameters(code_package_path,
 
     staged_bayes = None
     if bayes_file is not None:
-        staged_bayes = staging/("bayes.dat" if osg_gpu else bayes_file.name)
+        staged_bayes = staging/bayes_file.name
         if gpu:
             # The launcher reads Bayesian overrides after the Python dictionary.
             with bayes_file.open("rb") as source, staged_bayes.open(
@@ -568,8 +566,15 @@ def main():
     collector = package_root / "utilities/collect_job_results.py"
 
     image = args.singularity
-    if (cluster != "nersc" and "://" not in image
-            and not (osg_gpu and image.startswith("/cvmfs/"))):
+    if osg_gpu:
+        from Cluster_supports.OSG.generate_submission_script import (
+            resolve_osg_image, validate_campaign_filenames, write_campaign)
+        try:
+            image = resolve_osg_image(image)
+            validate_campaign_filenames(parameter_file, bayes_file)
+        except ValueError as error:
+            parser.error(str(error))
+    elif cluster != "nersc" and "://" not in image:
         image = path.abspath(image)
         if not path.isfile(image):
             parser.error(f"Container image not found: {image}")
@@ -596,16 +601,23 @@ def main():
                 parameter_file,
                 bayes_file,
                 args.random_seed,
-                gpu=args.gpu,
-                osg_gpu=osg_gpu)
+                gpu=args.gpu)
             expected_events = expected_hydro_events(parameters,
                                                     args.n_hydro_per_job)
             if osg_gpu:
-                from Cluster_supports.OSG.generate_submission_script import write_gpu_campaign
-                write_gpu_campaign(staging, image, staged_bayes is not None,
-                                   collector, args.n_jobs, args.n_hydro_per_job,
-                                   args.n_threads, args.random_seed,
-                                   args.job_process_id, expected_events)
+                write_campaign(staging,
+                               image,
+                               staged_parameters,
+                               staged_bayes,
+                               collector,
+                               args.n_jobs,
+                               args.n_hydro_per_job,
+                               args.n_threads,
+                               args.random_seed,
+                               args.job_process_id,
+                               expected_events,
+                               gpu=True,
+                               job_name=destination.name)
             else:
                 walltime = parameters.control_dict["walltime"]
                 bind_gpu = args.gpu or parameters.music_dict.get(

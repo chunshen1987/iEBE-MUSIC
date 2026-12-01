@@ -19,7 +19,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Job generation and event execution
 
-- Container jobs can request GPUs on Wayne State Grid, NERSC, and OSG. The note covers automatic MUSIC backend and precision settings, the standalone OSG command, and checkpoint checks. [GPU container job submission](2026-11-30-container-gpu-jobs.md)
+- Container jobs can request GPUs on Wayne State Grid, NERSC, and OSG. The note covers MUSIC settings, OSDF image staging, and the standalone OSG workflow with a shared Medium duration category. [GPU container job submission](2026-11-30-container-gpu-jobs.md)
 - Job generation stages complete native and container campaigns before publishing them. The note covers effective parameter validation, scheduler task counts, launcher failures, HDF5 collection, and why progress output refers to staging. [Native and container job generation](2026-11-27-job-generation.md)
 - The event-driver review traces fixes for checkpoint event identity, initial-condition staging, failed-stage detection, and HDF5 packaging on restart. It records the baseline reproductions and stub-based workflow regressions. [Hydro and UrQMD workflow review](2026-11-27-hydro-urqmd-driver-review.md)
 
