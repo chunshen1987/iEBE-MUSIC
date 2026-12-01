@@ -3,7 +3,7 @@
 - **Date** 2026-12-01
 - **Repository revision** `fce2703` (branch `devGPU`)
 - **Scope** `generate_jobs.py`, `generate_singularity_jobs.py`, `utilities/job_generation.py`, the scripts in `codes/`, and the `Cluster_supports/` and collection scripts they generate or launch. Pinned external sources were read for 3dMCGlauber `7ad59b4`, iSS `50c7335`, MUSIC `c95a313`, IP-Glasma `8b3b201`, and the hadronic afterburner toolkit `bd15f02`.
-- **Outcome** Findings 1 to 13 are fixed on `devGPU`, as described in [Fixes](#fixes). The P3 findings remain open. Finding text and line numbers describe the baseline revision.
+- **Outcome** All findings are fixed on `devGPU`, as described in [Fixes](#fixes), except the parameter validation order, which turned out to have no effect. Finding text and line numbers describe the baseline revision.
 
 "Reproduced" means shown with generated scripts and stub executables. "Code reading" means not executed. No physics executable, container, or scheduler was run.
 
@@ -60,6 +60,12 @@
 - **WSU restart helper (13).** The helper now decides each job separately. It skips queued or running jobs, and jobs whose state cannot be checked, for example when the Slurm controller is down. A job that left the queue is resubmitted only if its results are incomplete: every event in `event_plan.tsv` for native jobs, or `RESULTS_<job>.h5` for container jobs. The old script also took the `squeue` header of an absent job for a running job. A failed submission keeps the old job ID, and the queue can be given as a second argument. Run it before collecting, because collected native results and container archives are no longer in the job folders and look missing. [Restart helper](../Cluster_supports/WSUgrid/check_and_restart_running_jobs.sh)
 - **macOS test.** The JAM table test now resolves both paths.
 
+- **Glauber charge profiles (P3).** `nQ_etas_distribution_*.dat` is cleared before each event, moved to the event results, and packaged in HDF5, like the `nB` and `ed` files. Event archives gain this dataset. [Driver](../codes/hydro_plus_UrQMD_driver.py)
+- **Native NERSC nodes (P3).** Native jobs request `-C cpu` and are laid out on 256 hardware threads per node, as container CPU jobs are. Other `--node_type` values are rejected. The tracked `Cluster_supports/NERSC/submit_MPI_jobs_KNL.pbs` is for the former KNL nodes and was left unchanged. [Native generator](../generate_jobs.py)
+- **EOS type 42 (P3).** The tables are written in each job folder and renamed there. The fetch functions take an output folder, which defaults to the current one.
+- **Damaged checkpoints (P3).** The driver checks the gzip checksum, extracts into a temporary folder, and then replaces the event folder. A damaged or wrong archive is kept as `damaged_EVENT_RESULTS_<id>.tar.gz`, and the event continues from whatever is in its folder. Other errors, such as a full disk, stop the job and keep the checkpoint. Testing showed that the previous extraction accepted damaged contents, because `tarfile` does not read up to the gzip checksum.
+- **Validation order (P3, no change).** The validated settings are in `control_dict` or are text. Parameter files cannot set either, so validating before or after them is equivalent.
+
 **Compatibility.** Fixed-seed Glauber and iSS results differ from earlier revisions. IP-Glasma seeds and random (-1) runs outside OSG are unchanged. Existing job folders keep their old scripts, and containers need an image with the updated repository for the seed changes. Distinct seeds across different base seeds or event IDs of the transport stage rely on the hash, as in clock-seeded runs, and are not guaranteed. In-memory transport still maps base seed 0 to 1 when writing iSS parameters, so those two bases share transport seeds. An explicit `urqmd_seed`, `smash_seed`, or `jam_seed` still applies to every worker.
 
 **Regression checks.** Six new tests cover these fixes. They pass on the updated code and fail on the baseline. All 45 tests were run, with only the macOS path failure described below. No physics executable or scheduler was run. [Workflow tests](../tests/test_hydro_workflow.py) · [Generation tests](../tests/test_job_generation.py)
@@ -79,6 +85,8 @@
 **Build and NERSC checks.** A stub build fails `make` in all seven packages, `cmake` in the six that use it, and the toolkit's `g++` step in turn. The script stops at the failing command with its status. The staging copy and LHAPDF warning are also covered. The toolkit block's commands were run for real under `set -e` on macOS and built the pinned revision. The other packages were not built, and no Slurm job was run. All 58 tests were run with only the same macOS failure.
 
 **Restart checks.** Stub `squeue` and `sbatch` commands cover jobs that are running, finished, partly finished, unknown to Slurm, never submitted, or rejected, and an unreachable controller, with native, container, and legacy campaigns. All 59 tests pass on macOS. The expected `Invalid job id` message was not checked on the WSU Grid.
+
+**P3 checks.** Tests cover the charge profile in the archive, the NERSC layout and rejected node types, EOS tables with conflicting files and links, and restoration of empty, truncated, altered, unrelated, and valid checkpoints. All 64 tests pass on macOS.
 
 ## Baseline checks
 

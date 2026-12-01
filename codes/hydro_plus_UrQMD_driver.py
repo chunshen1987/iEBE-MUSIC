@@ -5,7 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from subprocess import call
 from os import path, remove, makedirs, replace
 import tarfile
+from tempfile import TemporaryDirectory
+import zlib
 from glob import glob
+import gzip
 from filecmp import cmp
 from hashlib import sha256
 import sys
@@ -171,7 +174,8 @@ def stage_local_glauber_event(database, initial_type, event_id, seed_add,
     shift_file = results / "rapidity_shift.dat"
     shift_required = (dynamical
                       and toolkit_parameter("readRapidityShiftFromFile") == 1)
-    diagnostics = ("ed_etas_*.dat", "nB_etas_*.dat", "ecc_ed*.dat")
+    diagnostics = ("ed_etas_*.dat", "nB_etas_*.dat", "nQ_etas_*.dat",
+                   "ecc_ed*.dat")
     if (not nonempty_file(initial_file)
             or not all(filename.is_file() for filename in archived.values())
             or (shift_required and not nonempty_file(shift_file))):
@@ -652,6 +656,7 @@ def zip_results_into_hdf5(final_results_folder, event_id, para_dict):
         f"binaryCollisions_event_{event_id}.dat",
         "ed_etas_distribution_*.dat",
         "nB_etas_distribution_*.dat",
+        "nQ_etas_distribution_*.dat",
         "ecc_ed_*.dat",
     ]
 
@@ -797,11 +802,33 @@ def restore_checkpoint(filename, final_results_folder, event_id):
         f"{final_results_folder}/photon_results_{event_id}/evolution_all_xyeta.dat",
         f"{final_results_folder}/spin_results_{event_id}/surface.dat",
     }
-    with tarfile.open(filename, "r:gz") as archive:
-        # Legacy archives included absolute links to the old worker's inputs.
-        members = (member for member in archive
-                   if not (member.issym() and member.name in obsolete_links))
-        archive.extractall(members=members)
+    with TemporaryDirectory(prefix=".restore-", dir=".") as work:
+        try:
+            # tarfile stops at the end of the tar data and does not reach the
+            # gzip checksum, so damaged contents would be restored silently.
+            with gzip.open(filename, "rb") as stream:
+                while stream.read(1 << 20):
+                    pass
+            with tarfile.open(filename, "r:gz") as archive:
+                # Legacy archives included absolute links to the old worker's
+                # inputs.
+                members = (member for member in archive
+                           if not (member.issym()
+                                   and member.name in obsolete_links))
+                archive.extractall(work, members=members)
+            restored = Path(work, final_results_folder)
+            if not restored.is_dir():
+                raise tarfile.ReadError(f"no {final_results_folder} in the archive")
+        except (tarfile.ReadError, EOFError, zlib.error,
+                gzip.BadGzipFile) as error:
+            # Other errors, such as a full disk, must not discard the archive.
+            print(f"Checkpoint {filename} is damaged and is not used: {error}",
+                  flush=True)
+            replace(filename, Path(filename).with_name(
+                f"damaged_{Path(filename).name}"))
+            return
+        shutil.rmtree(final_results_folder, ignore_errors=True)
+        shutil.move(restored, final_results_folder)
     remove(filename)
 
 

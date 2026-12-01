@@ -1004,6 +1004,7 @@ sys.exit(0 if len(good) == 3 else 73)
                     self.assertNotIn("rm -fr", text)
                     if cluster == "nersc":
                         self.assertIn("#SBATCH --cpus-per-task=48\n", text)
+                        self.assertIn("#SBATCH -C cpu\n", text)
                         self.assertRegex(
                             text, r'srun .*--cpus-per-task="\$SLURM_CPUS_PER_TASK" '
                             "python3 job_MPI_wrapper.py")
@@ -1390,3 +1391,46 @@ sys.exit(max(abs(rank.poll()) for rank in ranks))
         result, submitted = run(legacy)
         self.assert_exit(result, 0)
         self.assertEqual(submitted, ["event_1"])
+
+    def test_native_nersc_jobs_use_perlmutter_cpu_nodes(self):
+        for node_type in ("knl", "haswell"):
+            result = self.generate("-c", "nersc", "--node_type", node_type)
+            self.assert_exit(result, 2)
+            self.assertIn("not available on NERSC", result.stderr)
+            self.assertFalse(self.work.exists())
+        self.assert_exit(self.generate("-c", "nersc", "-n", "9", "-n_th", "64"), 0)
+        text = (self.work / "submit_MPI_jobs.script").read_text()
+        for line in ("#SBATCH -N 3\n", "#SBATCH --ntasks=9\n",
+                     "#SBATCH --ntasks-per-node=4\n", "#SBATCH -C cpu\n"):
+            self.assertIn(line, text)
+
+    def test_generated_eos_tables_stay_out_of_the_shared_folder(self):
+        import pickle
+        import numpy as np
+        database = self.package / "EOS_database"
+        database.mkdir()
+        for index, name in enumerate(("EoS.pkl", "eta_s.pkl", "zeta_s.pkl")):
+            with (database / name).open("wb") as output:
+                pickle.dump({"0003": np.full(2, index + 1.)}, output)
+        # Another generation's files in the shared folder must survive.
+        tables = {"EoS": 1., "shear": 2., "bulk": 3.}
+        for name in tables:
+            self.write(self.directory / f"{name}_0003.bin", "other")
+            # Links of the job to shared tables must not be written through.
+            for shared in ("0003", "1DGen"):
+                self.write(self.package / f"codes/MUSIC_code/EOS/{name}_{shared}.bin",
+                           "shared")
+        with self.parameters.open("a") as config:
+            config.write("control_dict.update(EOSType=42, EOSId=3)\n")
+        self.assert_exit(self.generate("-n", "2", "--nocopy"), 0)
+        for name, value in tables.items():
+            self.assertEqual((self.directory / f"{name}_0003.bin").read_text(), "other")
+            for shared in ("0003", "1DGen"):
+                self.assertEqual((self.package / "codes/MUSIC_code/EOS"
+                                  / f"{name}_{shared}.bin").read_text(), "shared")
+            for job in range(2):
+                folder = self.work / f"event_{job}"
+                table = folder / f"MUSIC/EOS/{name}_1DGen.bin"
+                self.assertFalse(table.is_symlink())
+                self.assertEqual(np.fromfile(table).tolist(), [value]*2)
+                self.assertFalse((folder / f"{name}_0003.bin").exists())

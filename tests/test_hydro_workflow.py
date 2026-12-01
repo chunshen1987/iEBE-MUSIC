@@ -556,6 +556,64 @@ printf "event $count" > music_input
         self.assertTrue((self.job /
                          "EVENT_RESULTS_0/photon_results_0/test_Spvn.dat").is_file())
 
+    def test_damaged_checkpoint_is_set_aside_and_the_event_runs(self):
+        self.write("EVENT_RESULTS_0/data", os.urandom(200000).hex())
+        checkpoint = self.job / "EVENT_RESULTS_0.tar.gz"
+        with tarfile.open(checkpoint, "w:gz") as archive:
+            archive.add(self.event, arcname=self.event.name)
+        complete = checkpoint.read_bytes()
+        shutil.rmtree(self.event)
+        self.glauber()
+        flipped = bytearray(complete)
+        flipped[len(flipped)//2:len(flipped)//2 + 2000] = bytes(2000)
+        other = self.job / "other.tar.gz"
+        with tarfile.open(other, "w:gz") as archive:
+            archive.add(self.job / "MUSIC", arcname="MUSIC")
+        for content in (b"", b"not an archive", complete[:len(complete)//2],
+                        bytes(flipped), other.read_bytes()):
+            with self.subTest(size=len(content)):
+                checkpoint.write_bytes(content)
+                result = self.submit()
+                self.assert_exit(result, 0)
+                self.assertIn("is damaged", result.stdout)
+                self.assertTrue(self.archive.is_file())
+                self.assertFalse((self.event / "data").exists())
+                self.assertFalse(checkpoint.exists())
+                damaged = self.job / "damaged_EVENT_RESULTS_0.tar.gz"
+                self.assertEqual(damaged.read_bytes(), content)
+                self.assertFalse(list(self.job.glob(".restore-*")))
+                shutil.rmtree(self.event)
+
+    def test_checkpoint_survives_other_restore_errors(self):
+        self.write("EVENT_RESULTS_0/data", "x")
+        checkpoint = self.job / "EVENT_RESULTS_0.tar.gz"
+        with tarfile.open(checkpoint, "w:gz") as archive:
+            archive.add(self.event, arcname=self.event.name)
+        self.write("EVENT_RESULTS_0/data", "partly restored")
+        self.write("EVENT_RESULTS_0/stale", "x")
+        with working_directory(self.job):
+            with patch.object(tarfile.TarFile, "extractall",
+                              side_effect=OSError("No space left on device")):
+                with self.assertRaises(OSError):
+                    driver.restore_checkpoint(checkpoint.name, self.event.name, "0")
+            self.assertTrue(checkpoint.is_file())
+            driver.restore_checkpoint(checkpoint.name, self.event.name, "0")
+        self.assertEqual([f.name for f in self.event.iterdir()], ["data"])
+        self.assertEqual((self.event / "data").read_text(), "x")
+        self.assertFalse(checkpoint.exists())
+
+    def test_glauber_charge_distribution_is_archived(self):
+        self.glauber()
+        self.write("3dMCGlauber/nQ_etas_distribution_stale.dat", "9 9\n")
+        executable = self.job / "3dMCGlauber/3dMCGlb.e"
+        self.executable("3dMCGlauber/3dMCGlb.e", executable.read_text()
+                        + "echo 7 8 > nQ_etas_distribution_N_72.dat")
+        self.assert_exit(self.submit(), 0)
+        with h5py.File(self.archive) as output:
+            names = [n for n in output["spvn_results_0"] if n.startswith("nQ_")]
+            self.assertEqual(names, ["nQ_etas_distribution_N_72.dat"])
+        self.assertFalse(list((self.job / "3dMCGlauber").glob("nQ_*")))
+
     def test_osg_wrapper_restages_checkpoint_after_restart(self):
         self.write("checkpoint/EVENT_RESULTS_3.tar.gz", "checkpoint fixture")
         self.write("playground/event_0/submit_job.script",

@@ -1,11 +1,12 @@
-import sys
+from os import path
 import pickle
+import sys
 
 
-def fetchShearViscosity1D(database: str, id: int) -> str:
+def fetchShearViscosity1D(database: str, id: int, folder: str = ".") -> str:
     """
         This function fetches a eta/s(T) with `id` from the database file.
-        It returns the shearFileName
+        It writes the table into folder and returns its file path
     """
     index = f"{id:04d}"
 
@@ -21,17 +22,17 @@ def fetchShearViscosity1D(database: str, id: int) -> str:
         sys.exit(1)
 
     # write the EoS to a new binary file with columns e, P, T
-    shearFileName = f"shear_{index}.bin"
+    shearFileName = path.join(folder, f"shear_{index}.bin")
     with open(shearFileName, 'wb') as f:
         f.write(data.tobytes())
 
     return shearFileName
 
 
-def fetchBulkViscosity1D(database: str, id: int) -> str:
+def fetchBulkViscosity1D(database: str, id: int, folder: str = ".") -> str:
     """
         This function fetches a zeta/s(T) with `id` from the database file.
-        It returns the bulkFileName
+        It writes the table into folder and returns its file path
     """
     index = f"{id:04d}"
 
@@ -47,7 +48,7 @@ def fetchBulkViscosity1D(database: str, id: int) -> str:
         sys.exit(1)
 
     # write the EoS to a new binary file with columns e, P, T
-    bulkFileName = f"bulk_{index}.bin"
+    bulkFileName = path.join(folder, f"bulk_{index}.bin")
     with open(bulkFileName, 'wb') as f:
         f.write(data.tobytes())
 

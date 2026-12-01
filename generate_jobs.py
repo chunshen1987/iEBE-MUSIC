@@ -171,11 +171,9 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
     script.close()
 
 
-def generate_nersc_mpi_job_script(folder_name, node_type, n_nodes, n_jobs,
-                                  n_threads, tasks_per_node, walltime,
-                                  launch_folder):
+def generate_nersc_mpi_job_script(folder_name, n_nodes, n_jobs, n_threads,
+                                  tasks_per_node, walltime, launch_folder):
     """Generate a single Slurm step so MPI ranks index distinct jobs."""
-    node_option = "knl,quad,cache" if node_type == "knl" else "haswell"
     with open(path.join(folder_name, "submit_MPI_jobs.script"), "w") as script:
         script.write(f"""#!/bin/bash -l
 #SBATCH --qos=regular
@@ -187,7 +185,7 @@ def generate_nersc_mpi_job_script(folder_name, node_type, n_nodes, n_jobs,
 #SBATCH -J music
 #SBATCH -t {walltime}
 #SBATCH -L SCRATCH
-#SBATCH -C {node_option}
+#SBATCH -C cpu
 #SBATCH --mail-type=ALL
 #SBATCH --mail-user=chunshen1987@gmail.com
 
@@ -678,13 +676,16 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                 shutil.copy2(src, dst)
     if EOSType == 42:
         eosDatabase = path.join(package_root_path, 'EOS_database', EOSFileName)
-        eosFileName = fetch_an_EOS(eosDatabase, EOSId)
+        # Write into the job folder, not into the shared current folder.
+        eosFileName = fetch_an_EOS(eosDatabase, EOSId, event_folder)
         shutil.move(eosFileName,
                     path.join(event_folder, "MUSIC/EOS/EoS_1DGen.bin"))
         shearFileName = fetchShearViscosity1D(
-            path.join(package_root_path, 'EOS_database', 'eta_s.pkl'), EOSId)
+            path.join(package_root_path, 'EOS_database', 'eta_s.pkl'), EOSId,
+            event_folder)
         bulkFileName = fetchBulkViscosity1D(
-            path.join(package_root_path, 'EOS_database', 'zeta_s.pkl'), EOSId)
+            path.join(package_root_path, 'EOS_database', 'zeta_s.pkl'), EOSId,
+            event_folder)
         shutil.move(shearFileName,
                     path.join(event_folder, "MUSIC/EOS/shear_1DGen.bin"))
         shutil.move(bulkFileName,
@@ -888,7 +889,7 @@ def main():
                         metavar='',
                         type=str,
                         default='CPU',
-                        help='Node type (work on stampede2, Anvil & nersc)')
+                        help='Node type (work on stampede2 & Anvil)')
     parser.add_argument('-n',
                         '--n_jobs',
                         metavar='',
@@ -954,6 +955,9 @@ def main():
     if cluster_name not in support_cluster_list:
         parser.error(f"Unknown cluster {args.cluster_name}; choose from "
                      + ", ".join(support_cluster_list))
+    if cluster_name == "nersc" and args.node_type.lower() not in ("cpu", ""):
+        parser.error(f"Node type {args.node_type} is not available on NERSC; "
+                     "native jobs use the CPU nodes of Perlmutter")
     for option in ("n_jobs", "n_hydro_per_job", "n_transport_per_hydro", "n_threads"):
         if getattr(args, option) < 1:
             parser.error(f"--{option} must be positive")
@@ -1114,11 +1118,11 @@ def generate_campaign(args, code_package_path, parameter_dict, seed, n_threads,
             working_folder_name, node_type, n_nodes, n_jobs, tasks_per_node,
             n_threads, walltime, launch_folder)
     elif cluster_name == "nersc":
-        capacity = 272 if node_type == "knl" else 64
-        n_nodes, tasks_per_node = mpi_layout(n_jobs, n_threads, capacity)
+        # Perlmutter CPU nodes have 128 cores with two hardware threads each.
+        n_nodes, tasks_per_node = mpi_layout(n_jobs, n_threads, 256)
         generate_nersc_mpi_job_script(
-            working_folder_name, node_type, n_nodes, n_jobs, n_threads,
-            tasks_per_node, walltime, launch_folder)
+            working_folder_name, n_nodes, n_jobs, n_threads, tasks_per_node,
+            walltime, launch_folder)
 
 
 if __name__ == "__main__":
