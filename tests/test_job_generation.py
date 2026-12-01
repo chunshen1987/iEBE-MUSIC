@@ -226,7 +226,7 @@ class JobGenerationTests(TestCase):
         for folder in (job, job / "Trasport_ev_0"):
             table = folder / "hadronic_afterburner_toolkit/EOS/pdg.dat"
             self.assertEqual(table.resolve(),
-                             self.work / "codes/iSS_code/iSS_tables/pdg-JAM.dat")
+                             (self.work / "codes/iSS_code/iSS_tables/pdg-JAM.dat").resolve())
             self.assertTrue(table.is_file())
         self.assertIn("EOS_to_use  9\n", (job / "MUSIC/music_input_mode_2").read_text())
         self.assert_exit(self.run_command(["bash", job / "submit_job.script"]), 0)
@@ -1317,3 +1317,76 @@ sys.exit(max(abs(rank.poll()) for rank in ranks))
         # Staging the runtime files is part of the build.
         (codes / "MUSIC_code/utilities/sweeper.sh").unlink()
         self.assertNotEqual(build().returncode, 0)
+
+    def test_wsu_restart_resubmits_only_jobs_without_results(self):
+        # Job IDs name the answer of the queue.
+        for name, body in (
+                ("squeue", 'case "${@: -1}" in\n'
+                 '    *running*) echo "1 primary event_0 R" ;;\n'
+                 '    *gone*) echo "slurm_load_jobs error: Invalid job id specified" >&2; exit 1 ;;\n'
+                 '    *down*) echo "Unable to contact slurm controller" >&2; exit 1 ;;\n'
+                 '    *) [ "$1" = --noheader ] || echo "JOBID PARTITION" ;;\n'
+                 'esac'),
+                ("sbatch", 'basename "$PWD" >> ../submitted\necho "$*" >> ../options\n'
+                 '[ ! -e ../reject ] || exit 1\n'
+                 'echo "Submitted batch job 99"')):
+            self.write(self.bin / name, f"#!/bin/bash\n{body}\n")
+            (self.bin / name).chmod(0o700)
+        script = ROOT / "Cluster_supports/WSUgrid/check_and_restart_running_jobs.sh"
+
+        def run(campaign, *queue):
+            (campaign / "submitted").unlink(missing_ok=True)
+            result = self.run_command(["bash", script, str(campaign) + "/", *queue])
+            submitted = campaign / "submitted"
+            return result, (submitted.read_text().split()
+                            if submitted.exists() else [])
+
+        # (answer of the queue, events with results)
+        jobs = [("ended", ""), ("running", ""), ("ended", "45"), ("ended", "6"),
+                ("gone", "89"), ("gone", "8"), ("down", ""), ("", "")]
+        native = self.directory / "native campaign"
+        for job, (job_id, done) in enumerate(jobs):
+            folder = native / f"event_{job}"
+            self.write(folder / "submit_job.script", "")
+            if job_id:
+                self.write(folder / "job_id", f"{job_id}\n")
+            for event in done:
+                self.write(folder / f"EVENT_RESULTS_{event}/spvn_results_{event}.h5", "x")
+            (folder / "EVENT_RESULTS_7").mkdir(exist_ok=True)
+        starts = [0, 2, 4, 6, 8, 8, 12, 14]
+        self.write(native / "event_plan.tsv", "".join(
+            f"{job}\t{start}\t2\tself\n" for job, start in enumerate(starts)))
+        result, submitted = run(native)
+        self.assert_exit(result, 1)
+        self.assertIn("cannot check job down", result.stdout)
+        self.assertEqual(submitted, ["event_0", "event_3", "event_5", "event_7"])
+        self.assertEqual((native / "event_0/job_id").read_text(), "99\n")
+        self.assertIn("-q requeue submit_job.script", (native / "options").read_text())
+        # A rejected submission keeps the previous job ID.
+        (native / "reject").touch()
+        result, submitted = run(native, "gpu")
+        self.assert_exit(result, 1)
+        self.assertEqual((native / "event_0/job_id").read_text(), "99\n")
+        self.assertIn("-q gpu submit_job.script", (native / "options").read_text())
+
+        container = self.directory / "container campaign"
+        for job, output in enumerate(("RESULTS_0.h5", "PARTIAL_RESULTS_1.h5",
+                                      "PARTIAL_COLLECTED")):
+            for name in ("submit_job.script", "job_id", "collect_job_results.py",
+                         output):
+                self.write(container / f"event_{job}/{name}", "ended\n")
+        result, submitted = run(container)
+        self.assert_exit(result, 0)
+        self.assertEqual(submitted, ["event_1"])
+
+        legacy = self.directory / "legacy campaign"
+        for job, done in enumerate(("0", "")):
+            folder = legacy / f"event_{job}"
+            self.write(folder / "submit_job.script", "")
+            self.write(folder / "job_id", "ended\n")
+            (folder / f"EVENT_RESULTS_{job}").mkdir()
+            for event in done:
+                self.write(folder / f"EVENT_RESULTS_{event}/spvn_results_{event}.h5", "x")
+        result, submitted = run(legacy)
+        self.assert_exit(result, 0)
+        self.assertEqual(submitted, ["event_1"])
