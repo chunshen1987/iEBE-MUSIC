@@ -3,7 +3,7 @@
 - **Date** 2026-12-01
 - **Repository revision** `fce2703` (branch `devGPU`)
 - **Scope** `generate_jobs.py`, `generate_singularity_jobs.py`, `utilities/job_generation.py`, the scripts in `codes/`, and the `Cluster_supports/` and collection scripts they generate or launch. Pinned external sources were read for 3dMCGlauber `7ad59b4`, iSS `50c7335`, MUSIC `c95a313`, IP-Glasma `8b3b201`, and the hadronic afterburner toolkit `bd15f02`.
-- **Outcome** Findings 1 to 8 are fixed on `devGPU`, as described in [Fixes](#fixes). The others remain open. Finding text and line numbers describe the baseline revision.
+- **Outcome** Findings 1 to 8 and 10 are fixed on `devGPU`, as described in [Fixes](#fixes). The others remain open. Finding text and line numbers describe the baseline revision.
 
 "Reproduced" means shown with generated scripts and stub executables. "Code reading" means not executed. No physics executable, container, or scheduler was run.
 
@@ -49,6 +49,8 @@
 
 - **Partly failed container jobs (6).** If a Slurm or local job fails, its launcher saves the finished events to `PARTIAL_RESULTS_<job>.h5` in the event folder, reports the missing ones, and keeps the failure status. Saved hydro and particle outputs of the finished events are copied with them. A retry replaces this file only with at least as many events, and a complete run removes it. `RESULTS_<job>.h5` still means a complete job, so reruns and Roihu campaigns behave as before. `collect_events_singularity.sh` skips partial files unless `--include-partial` is given, as does Roihu's `collect_results.sh`. Collecting one leaves `PARTIAL_COLLECTED`, and the launcher then refuses to run the job again, which would count its events twice. OSG jobs that exit 71 or 73 return `RESULTS_<process>.h5` with the finished events and keep their exit status and hold or removal policy. [Job collector](../utilities/collect_job_results.py) · [Container generator](../generate_singularity_jobs.py) · [OSG wrapper](../Cluster_supports/OSG/generate_submission_script.py)
 
+- **MPI campaigns with failed jobs (10).** Anvil and Stampede2 scripts and the container NERSC script now save the finished events when the MPI step fails, then exit with its status. They copy complete and partial HDF5 results and the inputs to `<results>/<campaign>_partial_<Slurm job ID>/`. The campaign is left in place, so submitting it again runs the rest and the regular collection then takes everything once. A snapshot is never replaced or deleted automatically and must not be merged with the later full results. Hydro surfaces and particle files stay in the campaign. The MPI wrappers now wait for every job and then return the highest status on all ranks, because some launchers kill the remaining ranks after the first failure. Native NERSC still has no automatic collection. [Snapshot tool](../utilities/snapshot_results.py) · [Batch commands](../utilities/job_generation.py)
+
 **Compatibility.** Fixed-seed Glauber and iSS results differ from earlier revisions. IP-Glasma seeds and random (-1) runs outside OSG are unchanged. Existing job folders keep their old scripts, and containers need an image with the updated repository for the seed changes. Distinct seeds across different base seeds or event IDs of the transport stage rely on the hash, as in clock-seeded runs, and are not guaranteed. In-memory transport still maps base seed 0 to 1 when writing iSS parameters, so those two bases share transport seeds. An explicit `urqmd_seed`, `smash_seed`, or `jam_seed` still applies to every worker.
 
 **Regression checks.** Six new tests cover these fixes. They pass on the updated code and fail on the baseline. All 45 tests were run, with only the macOS path failure described below. No physics executable or scheduler was run. [Workflow tests](../tests/test_hydro_workflow.py) · [Generation tests](../tests/test_job_generation.py)
@@ -58,6 +60,8 @@
 **Partial result checks.** A stub launcher finished 2 of 3 events with exit 73. The test covers the saved events and particle files, a truncated event file, a worse retry, opt-in collection, the refusal to rerun, and a later complete run. The OSG wrapper test covers exits 71, 73, and 85. All 50 tests were run with only the same macOS failure. Roihu's script changes were checked for syntax only.
 
 **Partial result limits.** Jobs killed by a time limit, preemption, or a signal do not reach the partial collection. Do not collect with `--include-partial` while such a job is still running. Events on OSG that exit 71 are held, and releasing them reruns the job and replaces its file, so do not merge both versions. Dropping failed events can bias an ensemble if failures correlate with the physics.
+
+**MPI checks.** The five generated batch scripts ran with stand-ins for the MPI launcher, `mpi4py`, and the modules. One job failed while the other was running, the launcher killed the remaining ranks after the first error, and a resubmission completed the campaign. Another test covers repeated event IDs and damaged files. All 52 tests were run with only the same macOS failure. No real MPI or Slurm was used. A batch time limit or node failure still ends the script before the snapshot, but leaves the campaign folder.
 
 ## Baseline checks
 

@@ -52,6 +52,7 @@ class JobGenerationTests(TestCase):
                 "utilities/collect_events_singularity.sh",
                 "utilities/combine_multiple_hdf5.py",
                 "utilities/collect_job_results.py",
+                "utilities/snapshot_results.py",
                 "utilities/job_generation.py",
                 "utilities/Pick_EOS_From_File.py",
                 "utilities/Pick_QGPviscosity_From_File.py",
@@ -1002,3 +1003,120 @@ sys.exit(0 if len(good) == 3 else 73)
                     self.assertRegex(text, r"(?m)^#SBATCH (--ntasks=|-n )3$")
                     self.assertNotIn("rm -fr", text)
                     self.assert_exit(self.run_command(["bash", "-n", script]), 0)
+
+    def mpi_stand_ins(self, ranks):
+        """Run ranks as processes with a file-based stand-in for mpi4py."""
+        self.write(self.bin / "mpi4py/__init__.py", "")
+        self.write(self.bin / "mpi4py/MPI.py", f"""
+import os, time
+from pathlib import Path
+MAX = max
+class COMM_WORLD:
+    @staticmethod
+    def Get_rank():
+        return int(os.environ["RANK"])
+    @staticmethod
+    def allreduce(value, op):
+        folder = Path("ranks")
+        (folder / "tmp{{}}".format(os.environ["RANK"])).write_text(str(value))
+        os.replace(folder / ("tmp" + os.environ["RANK"]),
+                   folder / os.environ["RANK"])
+        while len(list(folder.glob("[0-9]*"))) < {ranks}:
+            time.sleep(0.01)
+        return op(int(f.read_text()) for f in folder.glob("[0-9]*"))
+""")
+        # Like a strict MPI launcher, kill the other ranks once one fails.
+        self.write(self.bin / "launch.py", f"""
+import os, shutil, subprocess, sys, time
+shutil.rmtree("ranks", ignore_errors=True)
+os.mkdir("ranks")
+ranks = [subprocess.Popen([sys.executable, "job_MPI_wrapper.py"],
+                          env=dict(os.environ, RANK=str(i), PYTHONPATH={str(self.bin)!r}))
+         for i in range({ranks})]
+status = 0
+while any(rank.poll() is None for rank in ranks):
+    if any(rank.poll() for rank in ranks):
+        time.sleep(0.5)
+        [rank.kill() for rank in ranks if rank.poll() is None]
+    time.sleep(0.01)
+sys.exit(max(abs(rank.poll()) for rank in ranks))
+""")
+        for name in ("ibrun", "mpirun", "srun"):
+            self.write(self.bin / name, f"#!/bin/bash\nexec {sys.executable} "
+                       f"{self.bin}/launch.py\n")
+            (self.bin / name).chmod(0o700)
+        for name in ("module", "set_io_param_batch"):
+            self.write(self.bin / name, "#!/bin/bash\n")
+            (self.bin / name).chmod(0o700)
+        self.environment["SLURM_JOB_ID"] = "42"
+        for name in ("WORK", "PROJECT", "SCRATCH"):
+            self.environment[name] = str(self.directory / "store")
+        for name in ("Anvil", "Stampede2"):
+            self.write(self.directory / "store/iEBE-MUSIC/Cluster_supports"
+                       / name / "bashrc", "")
+
+    def test_mpi_campaign_with_a_failed_job_saves_the_finished_events(self):
+        self.collection_tools()
+        self.mpi_stand_ins(2)
+        for container, cluster in ((False, "stampede2"), (False, "anvil"),
+                                   (True, "stampede2"), (True, "anvil"),
+                                   (True, "nersc")):
+            with self.subTest(container=container, cluster=cluster):
+                name = f"{cluster}_{container}"
+                self.work = self.directory / name
+                store = self.directory / "store/RESULTS"
+                self.assert_exit(self.generate("-c", cluster, "-n", "2",
+                                               container=container), 0)
+                # Job 0 fails at once, while job 1 is still running.
+                result = ("RESULTS_$job.h5" if container else
+                          "EVENT_RESULTS_$job/spvn_results_$job.h5")
+                for job in range(2):
+                    fail = "test -e ../fixed || exit 73" if job == 0 else "sleep 0.3"
+                    self.write(self.work / f"event_{job}/submit_job.script",
+                               f"job={job}\necho run >> runs\n{fail}\n"
+                               f"mkdir -p EVENT_RESULTS_$job\n"
+                               f"{sys.executable} -c \"import h5py, sys; "
+                               "h5py.File(sys.argv[1], 'w')"
+                               f".create_group('spvn_results_{job}')['value'] = {job}\""
+                               f" {result}\n")
+                command = ["bash", self.work / "submit_MPI_jobs.script"]
+                completed = self.run_command(command)
+                self.assert_exit(completed, 73)
+                self.assertIn("event_0 failed with status 73", completed.stdout)
+                partial = store / f"{name}_partial_42"
+                with h5py.File(partial / f"{partial.name}.h5") as archive:
+                    self.assertEqual(list(archive), ["spvn_results_1"])
+                    self.assertEqual(archive["spvn_results_1/value"][()], 1)
+                self.assertTrue((partial / self.parameters.name).is_file())
+                self.assertEqual((partial / "model_parameters").is_dir(),
+                                 not container)
+                self.assertFalse((partial / "snapshot_results.py").exists())
+                # Nothing was moved, so a resubmission collects everything once.
+                self.assertTrue((self.work / "event_1"
+                                 / result.replace("$job", "1")).is_file())
+                self.assertFalse((store / name).exists())
+                (self.work / "fixed").touch()
+                self.assert_exit(self.run_command(command), 0)
+                with h5py.File(store / f"{name}/{name}.h5") as archive:
+                    self.assertEqual(set(archive),
+                                     {"spvn_results_0", "spvn_results_1"})
+
+    def test_snapshot_labels_repeated_events_and_skips_damaged_files(self):
+        campaign = self.directory / "campaign"
+        for job in range(3):
+            folder = campaign / f"event_{job}/EVENT_RESULTS_0"
+            folder.mkdir(parents=True)
+            with h5py.File(folder / "spvn_results_0.h5", "w") as archive:
+                archive.create_group("spvn_results_0")["value"] = job
+        (campaign / "event_2/EVENT_RESULTS_0/spvn_results_0.h5").write_text("x")
+        command = [sys.executable, ROOT / "utilities/snapshot_results.py",
+                   campaign, self.directory / "copy"]
+        result = self.run_command(command)
+        self.assert_exit(result, 0)
+        self.assertIn("Skipped", result.stderr)
+        with h5py.File(self.directory / "copy/copy.h5") as archive:
+            self.assertEqual({name: int(archive[name]["value"][()])
+                              for name in archive},
+                             {"spvn_results_0": 0, "spvn_results_0a": 1})
+        # An existing snapshot is never replaced.
+        self.assert_exit(self.run_command(command), 1)

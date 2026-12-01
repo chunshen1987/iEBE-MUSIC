@@ -45,6 +45,30 @@ def mpi_layout(n_jobs, n_threads, threads_per_node):
     return (n_jobs + tasks_per_node - 1)//tasks_per_node, tasks_per_node
 
 
+def mpi_run_and_collect(run_command, collector, results):
+    """Batch commands that run the MPI step and gather its results.
+
+    If a job fails, the finished events are copied and the campaign is left
+    in place, so that submitting it again runs only what is missing.
+    """
+    return f"""status=0
+{run_command} || status=$?
+if [ "$status" -ne 0 ]; then
+    echo "Some jobs failed (status $status). Copying the finished events."
+    echo "Submit this script again to run the rest."
+    python3 ./snapshot_results.py "$PWD" "{results}/$(basename "$PWD")_partial_$SLURM_JOB_ID" || true
+    exit "$status"
+fi
+
+# after all runs finish, collect results into one hdf5 file
+# and transfer it to {results}
+mkdir -p temp
+./{collector} "$PWD" temp
+mkdir -p "{results}"
+cp -r temp/* "{results}/"
+"""
+
+
 @contextmanager
 def staged_job_directory(destination):
     """Publish a job tree only after generation succeeds."""

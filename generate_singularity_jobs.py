@@ -14,6 +14,7 @@ from secrets import randbelow, token_hex
 from shlex import quote
 
 from utilities.job_generation import (load_parameter_master, mpi_layout,
+                                      mpi_run_and_collect,
                                       staged_job_directory,
                                       validate_run_parameters)
 
@@ -129,17 +130,11 @@ export OMP_NUM_THREADS={4:d}
 module load ooops
 set_io_param_batch $SLURM_JOBID 0 low
 
-ibrun python3 job_MPI_wrapper.py
-
-# after all runs finish, collect results into one hdf5 file
-# and transfer it to $WORK
-mkdir -p temp
-./collect_events_singularity.sh "$PWD" temp
-mkdir -p "$WORK/RESULTS"
-cp -r temp/* "$WORK/RESULTS/"
-
 """.format(queueName, n_nodes, n_jobs, walltime, n_threads,
            account_line(account), quote(launch_folder)))
+    script.write(mpi_run_and_collect(
+        "ibrun python3 job_MPI_wrapper.py",
+        "collect_events_singularity.sh", "$WORK/RESULTS"))
     script.close()
 
 
@@ -171,17 +166,11 @@ export OMP_PROC_BIND=true
 export OMP_PLACES=threads
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
-mpirun -np $SLURM_NTASKS python3 job_MPI_wrapper.py
-
-# after all runs finish, collect results into one hdf5 file
-# and transfer it to $PROJECT
-mkdir -p temp
-./collect_events_singularity.sh "$PWD" temp
-mkdir -p "$PROJECT/RESULTS"
-cp -r temp/* "$PROJECT/RESULTS/"
-
 """.format(queueName, n_nodes, nTaskPerNode, walltime, n_threads,
            account_line(account), n_jobs, quote(launch_folder)))
+    script.write(mpi_run_and_collect(
+        "mpirun -np $SLURM_NTASKS python3 job_MPI_wrapper.py",
+        "collect_events_singularity.sh", "$PROJECT/RESULTS"))
     script.close()
 
 
@@ -300,17 +289,11 @@ export OMP_PROC_BIND=true
 export OMP_PLACES=threads
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
-srun -n $SLURM_NTASKS python3 job_MPI_wrapper.py
-
-# after all runs finish, collect results into one hdf5 file
-# and transfer it to $PROJECT
-mkdir -p temp
-./collect_events_singularity.sh "$PWD" temp
-mkdir -p "$SCRATCH/RESULTS"
-cp -r temp/* "$SCRATCH/RESULTS/"
-
 """.format(singularityImage, queueName, n_nodes, nTasks, walltime, n_threads,
            account_line(account), quote(launch_folder), resources))
+    script.write(mpi_run_and_collect(
+        "srun -n $SLURM_NTASKS python3 job_MPI_wrapper.py",
+        "collect_events_singularity.sh", "$SCRATCH/RESULTS"))
     script.close()
 
 
@@ -703,7 +686,8 @@ def generate_batch_scripts(staging, destination, cluster_name, args,
                           "anvil": "Anvil"}[cluster_name]
         shutil.copy2(root / "Cluster_supports" / cluster_folder /
                      "job_MPI_wrapper.py", staging)
-        for tool in ("collect_events_singularity.sh", "combine_multiple_hdf5.py"):
+        for tool in ("collect_events_singularity.sh", "combine_multiple_hdf5.py",
+                     "snapshot_results.py"):
             shutil.copy2(root / "utilities" / tool, staging)
 
     if cluster_name == "stampede2":
