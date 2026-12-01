@@ -1,6 +1,8 @@
 # Slim Ubuntu CPU Docker image
 
-`Dockerfile_ubuntu` builds iEBE-MUSIC on Ubuntu 22.04 and copies the installed payload to a separate Ubuntu 22.04 runtime stage. It retains the executables, Python environment, tables, databases, and posterior chains. It removes CMake build trees while preserving `libsmash` and Pythia's XML files, tunes, and PDF tables at their embedded paths. The final stage checks the native libraries, confirms that MUSIC has no CUDA linkage, and imports NumPy, SciPy, and h5py. Both publishing workflows use this Dockerfile for Ubuntu CPU tags. [Ubuntu CPU Dockerfile](../docker/Dockerfile_ubuntu) · [Build instructions](../docker/README.md) · [CUDA runtime investigation](2026-11-29-cuda-image-size.md)
+> The CPU-only images were [removed](2026-11-27-cuda-container.md#removal-of-the-cpu-only-images) on 2026-12-01. This note records the former `Dockerfile_ubuntu` build.
+
+`Dockerfile_ubuntu` builds iEBE-MUSIC on Ubuntu 22.04 and copies the installed payload to a separate Ubuntu 22.04 runtime stage. It retains the executables, Python environment, tables, databases, and posterior chains. It removes CMake build trees while preserving `libsmash` and Pythia's XML files, tunes, and PDF tables at their embedded paths. The final stage checks the native libraries, confirms that MUSIC has no CUDA linkage, and imports NumPy, SciPy, and h5py. Both publishing workflows use this Dockerfile for Ubuntu CPU tags. [Build instructions](../docker/README.md) · [CUDA runtime investigation](2026-11-29-cuda-image-size.md)
 
 The comparison baseline is the published Ubuntu CPU Linux/amd64 image with manifest `sha256:cbf15a2aa988afc2898d630ec2af2f560ee0d9ce87d4146f0369763824721393`, whose compressed layers total 954,167,867 bytes. [Published Ubuntu CPU tag](https://hub.docker.com/v2/repositories/chunshen1987/iebe-music/tags/ubuntu-CPU-devGPU)
 

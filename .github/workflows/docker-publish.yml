@@ -18,10 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: osg-CPU
-            dockerfile: Dockerfile_osg
-          - variant: ubuntu-CPU
-            dockerfile: Dockerfile_ubuntu
           - variant: osg-cuda
             dockerfile: Dockerfile_osg_cuda
           - variant: ubuntu-cuda

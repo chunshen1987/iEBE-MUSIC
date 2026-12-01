@@ -10,7 +10,7 @@ RUN --mount=from=source_cache,target=/source-cache --mount=type=bind,source=osg_
     bash /tmp/osg_build.sh fetch_sources "${IEBE_MUSIC_REF}"
 RUN --mount=from=source_cache,target=/source-cache cd codes && ./compile_code_packages.sh
 
-# The other packages are identical to the CPU build. Only MUSIC needs CUDA.
+# Only MUSIC needs CUDA. Recompile it with nvcc available.
 FROM builder AS cuda_builder
 
 ARG CUDA_TOOLKIT_VERSION
@@ -52,4 +52,4 @@ ENV HOME=/opt \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
 WORKDIR /opt
 
-RUN --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh check_runtime cuda
+RUN --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh check_runtime

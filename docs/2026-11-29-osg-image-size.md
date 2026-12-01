@@ -1,5 +1,7 @@
 # Slim OSG EL9 containers with Open MPI
 
+> The CPU-only images were [removed](2026-11-27-cuda-container.md#removal-of-the-cpu-only-images) on 2026-12-01. The CPU build steps and measurements below are kept as a record.
+
 The published `osg-CPU-devGPU` and `osg-cuda-devGPU` Linux/amd64 manifests share the 169.3 MB compressed `opensciencegrid/software-base:23-el9-release` layers. Both images retain their build dependencies and intermediate package outputs. The CUDA image also ships the full toolkit. Sizes in this report are decimal and refer to compressed OCI layers. [OSG CPU tag](https://hub.docker.com/v2/repositories/chunshen1987/iebe-music/tags/osg-CPU-devGPU) · [OSG CUDA tag](https://hub.docker.com/v2/repositories/chunshen1987/iebe-music/tags/osg-cuda-devGPU) · [OSG base image](https://hub.docker.com/v2/repositories/opensciencegrid/software-base/tags/23-el9-release)
 
 | Published layers | CPU | CUDA |
@@ -11,7 +13,7 @@ The published `osg-CPU-devGPU` and `osg-cuda-devGPU` Linux/amd64 manifests share
 | iEBE-MUSIC, data, and compiled packages | 585.6 MB | 626.6 MB |
 | Total | **1,205.3 MB** | **5,077.5 MB** |
 
-The CPU manifest is `sha256:3d67e048e5301d256e1c6fc345aef091bcd4cf257a95a041ab3141b954cf26d4`, the CUDA manifest is `sha256:20ca4fd8709776d3851d7ecfdde03c5735049a8483b677997955590f5f75151d`, and their inherited base is `sha256:33818595382f1647739bdf2bf677356dac822a6cffa8c84790125e71401dc972`. The build histories tie the large layers to the Dockerfiles' RPM install, pip install, and package compile commands. [OSG CPU Dockerfile](../docker/Dockerfile_osg) · [OSG CUDA Dockerfile](../docker/Dockerfile_osg_cuda)
+The CPU manifest is `sha256:3d67e048e5301d256e1c6fc345aef091bcd4cf257a95a041ab3141b954cf26d4`, the CUDA manifest is `sha256:20ca4fd8709776d3851d7ecfdde03c5735049a8483b677997955590f5f75151d`, and their inherited base is `sha256:33818595382f1647739bdf2bf677356dac822a6cffa8c84790125e71401dc972`. The build histories tie the large layers to the Dockerfiles' RPM install, pip install, and package compile commands. `Dockerfile_osg` (removed) · [OSG CUDA Dockerfile](../docker/Dockerfile_osg_cuda)
 
 ## Runtime packaging
 

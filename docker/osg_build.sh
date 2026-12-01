@@ -82,14 +82,9 @@ check_runtime() {
         fi
     done
     libraries=$(ldd MUSIC_code/MUSIChydro)
-    if [[ "$1" == cuda ]]; then
-        grep -F libcudart.so <<<"$libraries"
-        if ldconfig -p | grep -E '^[[:space:]]+libcuda\.so'; then
-            echo 'The CUDA driver must be supplied by the host' >&2
-            return 1
-        fi
-    elif grep -E 'libcudart|libcuda\.so' <<<"$libraries"; then
-        echo 'Unexpected CUDA dependency in the CPU image' >&2
+    grep -F libcudart.so <<<"$libraries"
+    if ldconfig -p | grep -E '^[[:space:]]+libcuda\.so'; then
+        echo 'The CUDA driver must be supplied by the host' >&2
         return 1
     fi
     /usr/lib64/openmpi/bin/mpirun --version
