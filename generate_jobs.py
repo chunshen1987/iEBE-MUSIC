@@ -12,19 +12,12 @@ import json
 from pathlib import Path
 import random
 from glob import glob
-from utilities.job_generation import (load_parameter_master, mpi_layout,
-                                      mpi_run_and_collect,
+from utilities.job_generation import (load_parameter_master, minimum_bias_plan,
+                                      mpi_layout, mpi_run_and_collect,
                                       staged_job_directory,
                                       validate_run_parameters)
 from utilities.Pick_EOS_From_File import fetch_an_EOS
 from utilities.Pick_QGPviscosity_From_File import fetchShearViscosity1D, fetchBulkViscosity1D
-
-centrality_list = [(0.00, 0.15, '0-5', 0.05), (0.15, 0.30, '5-10', 0.05),
-                   (0.30, 0.45, '10-20', 0.10), (0.45, 0.55, '20-30', 0.10),
-                   (0.55, 0.65, '30-40', 0.10), (0.65, 0.75, '40-50', 0.10),
-                   (0.75, 0.80, '50-60', 0.10), (0.80, 0.85, '60-70', 0.10),
-                   (0.85, 0.90, '70-80', 0.10), (0.90, 0.95, '80-90', 0.10),
-                   (0.95, 1.00, '90-100', 0.10)]
 
 support_cluster_list = [
     'nersc', 'wsugrid', "osg", "local", "guillimin", "mcgill", 'stampede2',
@@ -807,25 +800,17 @@ def initial_condition_jobs(parameters, first_event, n_jobs, n_hydro):
     if initial_type == "3DMCGlauber_participants":
         raise ValueError("3DMCGlauber_participants requires self or fixCentrality")
 
-    jobs = []
-    previous_bin = None
-    for job in range(n_jobs):
-        label, count = "XXX", n_hydro
-        if mode == "minimumbias":
-            fraction = job/n_jobs
-            for low, high, centrality, weight in centrality_list:
-                if low <= fraction < high:
-                    label = centrality
-                    count = max(1, int(n_hydro*weight/(high - low) + 0.1))
-                    break
-            if label != previous_bin:
-                first_event = 0
-                previous_bin = label
-        job_database = database.format(label) if ipglasma else database
+    if mode == "minimumbias":
+        jobs = [(job_database, first, count) for _, job_database, first, count
+                in minimum_bias_plan(database, first_event, n_jobs, n_hydro)]
+    else:
+        # With type fixed, a placeholder in the pattern is filled with XXX.
+        job_database = database.format("XXX") if ipglasma else database
+        jobs = [(job_database, first_event + job*n_hydro, n_hydro)
+                for job in range(n_jobs)]
+    for job_database, _, _ in jobs:
         if not path.isfile(job_database):
             raise FileNotFoundError(f"Initial condition database not found: {job_database}")
-        jobs.append((job_database, first_event, count))
-        first_event += count
     return jobs
 
 

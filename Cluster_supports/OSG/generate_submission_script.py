@@ -67,11 +67,15 @@ def write_submission_script(folder,
                             job_name,
                             memory,
                             first_event,
+                            bins=None,
                             *,
                             gpu=False):
+    events = n_hydro if bins is None else "$(n_events)"
     arguments = (f"{submit_file_argument(parameter_file)} $(first_event) "
-                 f"{n_hydro} {n_threads} {seed}")
-    inputs = [parameter_file]
+                 f"{events} {n_threads} {seed}")
+    # HTCondor transfers the file of the job's centrality bin by its basename.
+    inputs = [parameter_file if bins is None
+              else f"centrality_$(centrality)/{parameter_file}"]
     if bayes_file is not None:
         inputs.append(bayes_file)
         arguments += " " + submit_file_argument(bayes_file)
@@ -108,14 +112,18 @@ periodic_remove = (ExitCode == 73)
 periodic_release = ((HoldReasonCode == 13 || HoldReasonCode == 26) && (time() - EnteredCurrentStatus) > 1200 )
 on_exit_hold = (ExitBySignal == True) || (ExitCode != 0 && ExitCode != 73)
 
-queue first_event from (
+queue first_event{"" if bins is None else ", n_events, centrality"} from (
 """)
-        for job in range(n_jobs):
-            submit.write(f"{first_event + job*n_hydro}\n")
+        if bins is None:
+            for job in range(n_jobs):
+                submit.write(f"{first_event + job*n_hydro}\n")
+        else:
+            for label, _, first, count in bins:
+                submit.write(f"{first}, {count}, {label}\n")
         submit.write(")\n")
 
 
-def write_job_running_script(folder, has_bayes, expected_events):
+def write_job_running_script(folder, has_bayes):
     filename = folder/"run_singularity.sh"
     script = filename.open("w")
     script.write("""#!/usr/bin/env bash
@@ -150,7 +158,7 @@ args=(-w playground -c OSG -par "$parafile" -id "$processId"
 """)
     if has_bayes:
         script.write('args+=(-b "$6")\n')
-    expected_arg = "" if expected_events is None else f" --expected {expected_events}"
+    expected_arg = ' --expected "$nHydroEvents"'
     script.write("""
 "$generator" "${args[@]}"
 
@@ -195,15 +203,25 @@ def write_campaign(folder,
                    n_threads,
                    seed,
                    first_event,
-                   expected_events,
+                   bins,
                    *,
                    gpu=False,
                    job_name="test",
                    memory_per_job=None):
-    """Write a container submit file and launcher for the staged parameters."""
+    """Write a container submit file and launcher for the staged parameters.
+
+    bins holds the centrality bin of every minimum-bias job, or None.
+    """
+    from utilities.job_generation import write_bin_parameters
+
+    for label, database in {(label, database) for label, database, _, _ in bins or ()}:
+        (folder/f"centrality_{label}").mkdir()
+        write_bin_parameters(parameter_file,
+                             folder/f"centrality_{label}"/parameter_file.name,
+                             database)
     shutil.copy2(collector, folder/"collect_job_results.py")
     (folder/"log").mkdir()
-    write_job_running_script(folder, bayes_file is not None, expected_events)
+    write_job_running_script(folder, bayes_file is not None)
     memory = 4*n_threads if memory_per_job is None else memory_per_job
     write_submission_script(folder,
                             image,
@@ -216,6 +234,7 @@ def write_campaign(folder,
                             job_name,
                             memory,
                             first_event,
+                            bins,
                             gpu=gpu)
 
 
@@ -224,7 +243,7 @@ def generate_jobs(args):
     root = Path(__file__).resolve().parents[2]
     # Direct script execution puts Cluster_supports/OSG on the import path.
     sys.path.insert(0, str(root))
-    from generate_singularity_jobs import (expected_hydro_events,
+    from generate_singularity_jobs import (plan_centrality_bins,
                                            stage_container_parameters)
     from utilities.job_generation import staged_job_directory
 
@@ -259,7 +278,9 @@ def generate_jobs(args):
                        args.n_threads,
                        args.random_seed,
                        args.job_process_id,
-                       expected_hydro_events(parameters, args.n_events_per_job),
+                       plan_centrality_bins(staging, parameters,
+                                            args.job_process_id, args.n_jobs,
+                                            args.n_events_per_job),
                        gpu=args.gpu,
                        job_name=args.job_name,
                        memory_per_job=args.memory_per_job)

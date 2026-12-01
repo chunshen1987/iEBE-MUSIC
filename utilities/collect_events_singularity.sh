@@ -44,6 +44,21 @@ hydro_folder_name="hydro_results_"
 UrQMD_file_name="particle_list_"
 spvn_folder_name="spvn_results_"
 
+# Jobs of different centrality bins can have the same event IDs. A file or
+# folder whose name is taken gets the name of its job.
+move_without_overwrite() {
+    local source=$1 folder=$2 label=$3
+    local name target count=0
+    [ -e "$source" ] || return 0
+    name=$(basename "$source")
+    target="$folder/$name"
+    while [ -e "$target" ]; do
+        target="$folder/${label}_${count}_$name"
+        count=$((count + 1))
+    done
+    mv "$source" "$target"
+}
+
 for ijob in `ls --color=none $fromFolder | grep "event_" `;
 do
     eventsPath=${fromFolder}/${ijob}
@@ -78,9 +93,13 @@ do
         echo "${ijob}: no results"
         continue
     fi
-    mv ${resultFile} $target_spvn_folder || exit 1
-    mv ${eventsPath}/temp/playground*/HYDRO_RESULTS/${hydro_folder_name}* $target_hydro_folder 2>/dev/null
-    mv ${eventsPath}/temp/playground*/URQMD_RESULTS/${UrQMD_file_name}* $target_urqmd_folder 2>/dev/null
+    move_without_overwrite ${resultFile} $target_spvn_folder $ijob || exit 1
+    for item in ${eventsPath}/temp/playground*/HYDRO_RESULTS/${hydro_folder_name}*; do
+        move_without_overwrite "$item" $target_hydro_folder $ijob || exit 1
+    done
+    for item in ${eventsPath}/temp/playground*/URQMD_RESULTS/${UrQMD_file_name}*; do
+        move_without_overwrite "$item" $target_urqmd_folder $ijob || exit 1
+    done
 done
 
 if [ -f ${target_folder}/${folderName}.h5 ]; then

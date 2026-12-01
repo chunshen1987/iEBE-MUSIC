@@ -17,7 +17,7 @@ Run `python3 -m unittest discover -s tests -v` from the repository root. The 10 
 
 Live scheduler allocation, external physics binaries, and real container execution were outside this run. Previously generated folders receive updated launchers when regenerated. Full native improvements inside a prebuilt container require an image with the updated repository.
 
-Campaign-wide IPGlasma minimum-bias allocation across independently launched containers remains a separate issue. The existing inner invocation plans each container as a single native job, which can select the same centrality bin and database event range in multiple containers. The new per-job collector consumes the plan without changing that allocation.
+Campaign-wide IPGlasma minimum-bias allocation across independently launched containers remains a separate issue. The existing inner invocation plans each container as a single native job, which can select the same centrality bin and database event range in multiple containers. The new per-job collector consumes the plan without changing that allocation. This was [fixed later](2026-12-01-job-generation-and-driver-audit.md#fixes).
 
 ## Parameter output path shown during native generation
 

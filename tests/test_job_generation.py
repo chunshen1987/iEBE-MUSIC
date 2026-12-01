@@ -1120,3 +1120,145 @@ sys.exit(max(abs(rank.poll()) for rank in ranks))
                              {"spvn_results_0": 0, "spvn_results_0a": 1})
         # An existing snapshot is never replaced.
         self.assert_exit(self.run_command(command), 1)
+
+    def minimum_bias_parameters(self, pattern="db {{x}}/AuAu_C{0:s}.h5"):
+        self.parameters.write_text(
+            "control_dict = {'initial_state_type': 'IPGlasma'}\n"
+            "music_dict = {}\niss_dict = {}\n"
+            "hadronic_afterburner_toolkit_dict = {'analyze_HBT': 0}\n"
+            "ipglasma_dict = {'type': 'minimumbias',\n"
+            f"                 'database_name_pattern': {pattern!r}}}\n")
+
+    def read_plan(self):
+        rows = [line.split("\t") for line in
+                (self.work / "centrality_plan.tsv").read_text().splitlines()]
+        return [(row[1], int(row[2]), int(row[3]), row[4]) for row in rows]
+
+    def check_minimum_bias_plan(self, plan, first_event):
+        widths = {"0-5": .05, "5-10": .05}
+        events = {}
+        for label, first, count, database in plan:
+            self.assertEqual(database, f"db {{x}}/AuAu_C{label}.h5")
+            events.setdefault(label, []).extend(range(first, first + count))
+        self.assertEqual(len(events), 11)
+        total = sum(map(len, events.values()))
+        for label, ids in events.items():
+            # every event of a bin is used once
+            self.assertEqual(ids, list(range(first_event, first_event + len(ids))))
+            self.assertAlmostEqual(len(ids)/total, widths.get(label, .1))
+
+    def test_container_jobs_cover_all_centrality_bins(self):
+        self.minimum_bias_parameters()
+        result = self.generate("-n", "20", "-n_hydro", "3", "-id", "40",
+                               container=True)
+        self.assert_exit(result, 0)
+        self.assertNotIn("Warning", result.stderr)
+        plan = self.read_plan()
+        self.check_minimum_bias_plan(plan, 40)
+        native = {}
+        for job, (label, first, count, database) in enumerate(plan):
+            folder = self.work / f"event_{job}"
+            script = (folder / "submit_job.script").read_text()
+            self.assertIn(f" {first} {count} 1 1 -1 ||", script)
+            self.assertIn(f"--expected {count}", script)
+            settings = run_path(str(folder / self.parameters.name))["ipglasma_dict"]
+            self.assertEqual(settings["type"], "fixed")
+            native[label] = (folder / self.parameters.name, first, count, database)
+        original = run_path(str(self.work / self.parameters.name))["ipglasma_dict"]
+        self.assertEqual(original["type"], "minimumbias")
+        # The generator in the container selects the planned database and events.
+        for label in ("0-5", "50-60"):
+            parameters, first, count, database = native[label]
+            self.write(self.directory / database, "")
+            worker = self.directory / f"worker {label}"
+            self.assert_exit(self.run_command([
+                sys.executable, self.package / "generate_jobs.py", "-c", "wsugrid",
+                "-w", worker, "-par", parameters, "-id", str(first),
+                "-n_hydro", str(count), "--nocopy"]), 0)
+            job, start, events, path = (worker / "event_plan.tsv").read_text(
+                ).strip().split("\t")
+            self.assertEqual((int(start), int(events)), (first, count))
+            self.assertEqual(Path(path).resolve(),
+                             (self.directory / database).resolve())
+
+    def test_osg_jobs_cover_all_centrality_bins(self):
+        self.minimum_bias_parameters()
+        image = "osdf:///ospool/example/iebe.sif"
+        for standalone in (False, True):
+            with self.subTest(standalone=standalone):
+                self.work = self.directory / f"osg {standalone}"
+                if standalone:
+                    result = self.run_command([
+                        sys.executable,
+                        self.package / "Cluster_supports/OSG/generate_submission_script.py",
+                        "-param", self.parameters, "-w", self.work,
+                        "-singularity", image, "-n", "20", "-nev", "3"])
+                else:
+                    result = self.generate("-c", "osg", "--gpu", "-n", "20",
+                                           "-n_hydro", "3", "-singularity",
+                                           image, container=True)
+                self.assert_exit(result, 0)
+                plan = self.read_plan()
+                self.check_minimum_bias_plan(plan, 0)
+                submit = (self.work / "singularity.submit").read_text()
+                queue = submit.split("queue first_event, n_events, centrality from (\n")[1]
+                self.assertEqual(queue, "".join(
+                    f"{first}, {count}, {label}\n"
+                    for label, first, count, _ in plan) + ")\n")
+                self.assertIn("$(first_event) $(n_events) ", submit)
+                self.assertIn("transfer_input_files = centrality_$(centrality)/"
+                              f"{self.parameters.name}, collect", submit)
+                for label, _, _, database in plan:
+                    settings = run_path(str(self.work / f"centrality_{label}"
+                                            / self.parameters.name))["ipglasma_dict"]
+                    self.assertEqual(settings["database_name_pattern"].format("XXX"),
+                                     database)
+                self.assertIn('--expected "$nHydroEvents"',
+                              (self.work / "run_singularity.sh").read_text())
+
+    def test_minimum_bias_setup_problems_are_reported(self):
+        self.minimum_bias_parameters()
+        result = self.generate("-n", "4", container=True)
+        self.assert_exit(result, 0)
+        self.assertIn("not distributed as minimum bias", result.stderr)
+        for pattern in ("AuAu.h5", "AuAu_{name}.h5"):
+            self.minimum_bias_parameters(pattern)
+            for container in (False, True):
+                self.work = self.directory / f"invalid {container}"
+                result = self.generate("-n", "20", container=container)
+                self.assert_exit(result, 2)
+                self.assertIn("database_name_pattern", result.stderr)
+                self.assertFalse(self.work.exists())
+
+    def test_native_minimum_bias_starts_every_bin_at_the_requested_event(self):
+        self.minimum_bias_parameters()
+        for label in ("0-5", "5-10", "10-20", "20-30", "30-40", "40-50",
+                      "50-60", "60-70", "70-80", "80-90", "90-100"):
+            self.write(self.directory / f"db {{x}}/AuAu_C{label}.h5", "")
+        self.assert_exit(self.generate("-n", "20", "-n_hydro", "3", "-id", "7",
+                                       "--nocopy"), 0)
+        rows = [line.split("\t") for line in
+                (self.work / "event_plan.tsv").read_text().splitlines()]
+        self.check_minimum_bias_plan(
+            [(Path(row[3]).stem.removeprefix("AuAu_C"), int(row[1]), int(row[2]),
+              "/".join(Path(row[3]).parts[-2:])) for row in rows], 7)
+
+    def test_container_collection_keeps_outputs_with_equal_event_ids(self):
+        self.collection_tools("collect_events_singularity.sh")
+        for job in range(2):
+            folder = self.directory / f"run/event_{job}"
+            temp = folder / "temp/playground_x"
+            self.write(temp / "URQMD_RESULTS/particle_list_0.bin", str(job))
+            self.write(temp / "HYDRO_RESULTS/hydro_results_0/surface.dat", str(job))
+            with h5py.File(folder / f"RESULTS_{job}.h5", "w") as archive:
+                archive.create_group("spvn_results_0")["value"] = job
+        self.write(self.directory / "run/parameters.py", "")
+        self.assert_exit(self.run_command(
+            ["bash", "./collect_events_singularity.sh", "run", "out"]), 0)
+        out = self.directory / "out/run"
+        with h5py.File(out / "run.h5") as archive:
+            self.assertEqual(sorted(int(archive[g]["value"][()]) for g in archive),
+                             [0, 1])
+        for pattern in ("URQMD_RESULTS/*", "HYDRO_RESULTS/*/surface.dat"):
+            self.assertEqual(sorted(f.read_text() for f in out.glob(pattern)),
+                             ["0", "1"])

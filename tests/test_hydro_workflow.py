@@ -560,7 +560,7 @@ printf "event $count" > music_input
         self.write("checkpoint/EVENT_RESULTS_3.tar.gz", "checkpoint fixture")
         self.write("playground/event_0/submit_job.script",
                    'test -f EVENT_RESULTS_3.tar.gz || exit 9\nexit 85\n')
-        generate_submission_script.write_job_running_script(self.job, False, 1)
+        generate_submission_script.write_job_running_script(self.job, False)
         wrapper = self.job / "run_singularity.sh"
         wrapper.write_text(wrapper.read_text().replace(
             "/opt/iEBE-MUSIC/generate_jobs.py", "true"))

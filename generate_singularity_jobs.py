@@ -13,10 +13,12 @@ from pathlib import Path
 from secrets import randbelow, token_hex
 from shlex import quote
 
-from utilities.job_generation import (load_parameter_master, mpi_layout,
-                                      mpi_run_and_collect,
+from utilities.job_generation import (load_parameter_master, minimum_bias_plan,
+                                      mpi_layout, mpi_run_and_collect,
                                       staged_job_directory,
-                                      validate_run_parameters)
+                                      uses_minimum_bias_database,
+                                      validate_run_parameters,
+                                      write_bin_parameters)
 
 support_cluster_list = [
     "wsugrid", "osg", "local", "stampede2", "anvil", "csd3", "nersc", "roihu"
@@ -300,8 +302,8 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 def generate_event_folders(staging, destination, cluster, job,
                            image, launcher, parameter_file, bayes_file,
                            first_event, n_hydro, n_transport, n_threads, seed,
-                           walltime, account, collector, expected_events,
-                           use_cuda, gpu, campaign_id, keep_work):
+                           walltime, account, collector, use_cuda, gpu,
+                           campaign_id, keep_work, database=None):
     """Stage the inputs and generate a launcher that publishes one archive."""
     event_folder = staging / f"event_{job}"
     event_folder.mkdir()
@@ -335,7 +337,7 @@ def generate_event_folders(staging, destination, cluster, job,
     if bayes_file is not None:
         arguments.append(quote(bayes_file.name))
     output = f"RESULTS_{job}.h5"
-    expected = "" if expected_events is None else f" --expected {expected_events}"
+    expected = f" --expected {n_hydro}"
     partial = f"PARTIAL_{output}"
     collect = f"{runtime} python3 ./collect_job_results.py"
 
@@ -375,6 +377,9 @@ exit "$status"
 
     for filename in (launcher, parameter_file, collector):
         shutil.copy2(filename, event_folder)
+    if database is not None:
+        write_bin_parameters(parameter_file, event_folder / parameter_file.name,
+                             database)
     launcher_copy = event_folder / launcher.name
     launcher_copy.chmod(launcher_copy.stat().st_mode | 0o100)
     if bayes_file is not None:
@@ -429,13 +434,20 @@ def stage_container_parameters(code_package_path,
     return master, staged_parameters, staged_bayes
 
 
-def expected_hydro_events(parameters, n_hydro):
-    if (parameters.control_dict["initial_state_type"]
-            in ("IPGlasma", "IPGlasma+KoMPoST")
-            and parameters.ipglasma_dict["type"] == "minimumbias"):
-        # The inner generator may rescale the number of events.
+def plan_centrality_bins(staging, parameters, first_event, n_jobs, n_hydro):
+    """Assign minimum-bias jobs to centrality bins for the whole campaign.
+
+    Every container generates a single job and cannot do this by itself.
+    """
+    if not uses_minimum_bias_database(parameters):
         return None
-    return n_hydro
+    bins = minimum_bias_plan(parameters.ipglasma_dict["database_name_pattern"],
+                             first_event, n_jobs, n_hydro)
+    # Do not name this event_*, which marks the job folders.
+    with (staging / "centrality_plan.tsv").open("w") as plan_file:
+        for job, (label, database, first, count) in enumerate(bins):
+            plan_file.write(f"{job}\t{label}\t{first}\t{count}\t{database}\n")
+    return bins
 
 
 def main():
@@ -614,8 +626,8 @@ def main():
                 bayes_file,
                 seed,
                 gpu=args.gpu)
-            expected_events = expected_hydro_events(parameters,
-                                                    args.n_hydro_per_job)
+            bins = plan_centrality_bins(staging, parameters, args.job_process_id,
+                                        args.n_jobs, args.n_hydro_per_job)
             if osg_gpu:
                 write_campaign(staging,
                                image,
@@ -627,7 +639,7 @@ def main():
                                args.n_threads,
                                seed,
                                args.job_process_id,
-                               expected_events,
+                               bins,
                                gpu=True,
                                job_name=destination.name)
             else:
@@ -642,15 +654,19 @@ def main():
                 keep_work = (parameters.control_dict["save_ipglasma_results"]
                              or parameters.control_dict["save_kompost_results"])
                 for job in range(args.n_jobs):
+                    database = None
                     first_event = args.job_process_id + job*args.n_hydro_per_job
+                    n_hydro = args.n_hydro_per_job
+                    if bins is not None:
+                        _, database, first_event, n_hydro = bins[job]
                     generate_event_folders(staging, destination, cluster, job,
                                            image, launcher, staged_parameters,
                                            staged_bayes, first_event,
-                                           args.n_hydro_per_job, n_transport,
+                                           n_hydro, n_transport,
                                            args.n_threads, seed,
                                            walltime, account, collector,
-                                           expected_events, bind_gpu, args.gpu,
-                                           campaign_id, keep_work)
+                                           bind_gpu, args.gpu, campaign_id,
+                                           keep_work, database)
                 generate_batch_scripts(staging, destination, cluster, args,
                                        package_root, walltime, account)
         if osg_gpu:

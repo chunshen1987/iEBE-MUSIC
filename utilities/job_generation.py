@@ -5,7 +5,73 @@ import importlib.util
 from os.path import samestat
 from pathlib import Path
 import shutil
+import sys
 from tempfile import TemporaryDirectory, mkdtemp
+
+
+# fraction of the jobs (low, high), centrality bin, fraction of the events
+centrality_list = [(0.00, 0.15, '0-5', 0.05), (0.15, 0.30, '5-10', 0.05),
+                   (0.30, 0.45, '10-20', 0.10), (0.45, 0.55, '20-30', 0.10),
+                   (0.55, 0.65, '30-40', 0.10), (0.65, 0.75, '40-50', 0.10),
+                   (0.75, 0.80, '50-60', 0.10), (0.80, 0.85, '60-70', 0.10),
+                   (0.85, 0.90, '70-80', 0.10), (0.90, 0.95, '80-90', 0.10),
+                   (0.95, 1.00, '90-100', 0.10)]
+
+
+def uses_minimum_bias_database(parameters):
+    return (parameters.control_dict["initial_state_type"]
+            in ("IPGlasma", "IPGlasma+KoMPoST")
+            and parameters.ipglasma_dict["type"] == "minimumbias")
+
+
+def minimum_bias_plan(pattern, first_event, n_jobs, n_hydro):
+    """Distribute the jobs of a campaign over the centrality databases.
+
+    Returns (centrality bin, database, first event, number of events) of every
+    job. Each bin starts at first_event in its own database.
+    """
+    try:
+        databases = [pattern.format(label) for _, _, label, _ in centrality_list]
+    except (IndexError, KeyError, ValueError) as error:
+        raise ValueError(f"Invalid database_name_pattern {pattern}") from error
+    if len(set(databases)) < len(databases):
+        raise ValueError("database_name_pattern needs a centrality placeholder "
+                         f"such as {{0:s}} with type minimumbias: {pattern}")
+    plan = []
+    for job in range(n_jobs):
+        fraction = job/n_jobs
+        for (low, high, label, weight), database in zip(centrality_list, databases):
+            if low <= fraction < high:
+                break
+        if not plan or plan[-1][0] != label:
+            next_event = first_event
+        count = max(1, int(n_hydro*weight/(high - low) + 0.1))
+        plan.append((label, database, next_event, count))
+        next_event += count
+
+    total = sum(count for _, _, _, count in plan)
+    shares = {label: sum(row[3] for row in plan if row[0] == label)/total
+              for _, _, label, _ in centrality_list}
+    uneven = [f"{label}%: {shares[label]:.1%}"
+              for _, _, label, weight in centrality_list
+              if abs(shares[label] - weight) > 0.1*weight]
+    if uneven:
+        print("Warning: the events are not distributed as minimum bias ("
+              + ", ".join(uneven) + "). Use a multiple of 20 jobs and of 3 "
+              "events per job.", file=sys.stderr)
+    return plan
+
+
+def write_bin_parameters(source, destination, database):
+    """Write a parameter file that reads one centrality database."""
+    # The native generator formats the pattern again.
+    settings = {"type": "fixed", "database_name_pattern":
+                database.replace("{", "{{").replace("}", "}}")}
+    destination.write_bytes(
+        source.read_bytes() +
+        ("\n\n# Centrality bin of this job\n"
+         "ipglasma_dict = {**globals().get('ipglasma_dict', {}), "
+         f"**{settings!r}}}\n").encode())
 
 
 def validate_run_parameters(parameters):
