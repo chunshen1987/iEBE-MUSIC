@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import shutil
 import subprocess
 import sys
@@ -452,7 +453,9 @@ for event in range(int(start), int(start) + int(count)):
                 self.work = self.directory / f"{cluster} cuda job"
                 self.assert_exit(self.generate("-c", cluster, container=True), 0)
                 job = self.work / "event_0"
-                lines = (job / "submit_job.script").read_text().splitlines()
+                self.assertEqual((job/self.parameters.name).read_bytes(),
+                                 self.parameters.read_bytes())
+                lines = (job/"submit_job.script").read_text().splitlines()
                 simulation, = [line for line in lines if line.startswith(runtime)
                                and "collect_job_results.py" not in line]
                 self.assertIn(" --nv ", simulation)
@@ -473,10 +476,23 @@ for event in range(int(start), int(start) + int(count)):
 
     def test_gpu_resources_and_container_runtime_for_slurm_sites(self):
         with self.parameters.open("a") as config:
-            config.write("music_dict = {'gpu_backend': 3}\n")
-        self.assert_exit(self.generate("-c", "wsugrid", "--gpu", "-n_th", "6",
-                                       container=True), 0)
-        submit = self.work / "event_0/submit_job.script"
+            config.write("music_dict = {'gpu_backend': 2, 'gpu_float': 0}\n")
+        bayes = self.directory/"bayes point.txt"
+        bayes.write_text("gpu_backend 3\ngpu_float 0\nanalyze_HBT 0\n")
+        self.assert_exit(
+            self.generate("-c",
+                          "wsugrid",
+                          "--gpu",
+                          "-n_th",
+                          "6",
+                          "-b",
+                          bayes,
+                          container=True), 0)
+        submit = self.work/"event_0/submit_job.script"
+        music = run_path(str(submit.parent/self.parameters.name))["music_dict"]
+        self.assertEqual(music, {"gpu_backend": 2, "gpu_float": 1})
+        self.assertEqual((submit.parent/bayes.name).read_text(),
+                         "analyze_HBT 0\n")
         text = submit.read_text()
         for line in ("#SBATCH -q gpu", "#SBATCH --constraint=v100",
                      "#SBATCH --gres=gpu:1", "#SBATCH --ntasks=1",
@@ -508,21 +524,18 @@ for event in range(int(start), int(start) + int(count)):
             self.assertIn(line, text)
         self.assertIn("shifter ./run_singularity.sh",
                       (self.work / "event_0/submit_job.script").read_text())
+        music = run_path(str(self.work/"event_0"
+                             /self.parameters.name))["music_dict"]
+        self.assertEqual(music, {"gpu_backend": 2, "gpu_float": 1})
         self.assert_exit(self.run_command(["bash", "-n", submit]), 0)
 
-    def test_gpu_request_requires_cuda_backend_and_supported_site(self):
-        result = self.generate("-c", "wsugrid", "--gpu", container=True)
-        self.assert_exit(result, 2)
-        self.assertIn("requires music_dict['gpu_backend'] = 3", result.stderr)
-        self.assertFalse(self.work.exists())
+    def test_gpu_request_requires_supported_site(self):
         result = self.generate("-c", "local", "--gpu", container=True)
         self.assert_exit(result, 2)
         self.assertIn("--gpu is supported on wsugrid, nersc, and osg", result.stderr)
         self.assertFalse(self.work.exists())
 
     def test_osg_gpu_campaign_preserves_event_ids_and_checkpoints(self):
-        with self.parameters.open("a") as config:
-            config.write("music_dict = {'gpu_backend': 3}\n")
         self.assert_exit(self.generate("-c", "osg", "--gpu", "-n", "3",
                                        "-n_hydro", "2", "-id", "7",
                                        "-seed", "17", "-n_th", "2", "-singularity",
@@ -535,7 +548,9 @@ for event in range(int(start), int(start) + int(count)):
                      "transfer_checkpoint_files = checkpoint",
                      'transfer_output_remaps = "RESULTS.h5=RESULTS_$(Process).h5"'):
             self.assertIn(item, submit)
-        wrapper = self.work / "run_singularity.sh"
+        music = run_path(str(self.work / "parameters.py"))["music_dict"]
+        self.assertEqual(music, {"gpu_backend": 3, "gpu_float": 1})
+        wrapper = self.work/"run_singularity.sh"
         wrapper.write_text(wrapper.read_text().replace(
             "/opt/iEBE-MUSIC/generate_jobs.py", "true"))
         self.assert_exit(self.run_command(["bash", "-n", wrapper]), 0)
@@ -561,6 +576,82 @@ for event in range(int(start), int(start) + int(count)):
         self.assert_exit(result, 0)
         with h5py.File(self.work / "RESULTS.h5") as archive:
             self.assertEqual(set(archive), {"spvn_results_7", "spvn_results_8"})
+
+    def test_standalone_osg_cli_generates_cpu_and_gpu_submit_files(self):
+        command = [
+            sys.executable,
+            self.package/"Cluster_supports/OSG/generate_submission_script.py",
+            "-param", self.parameters, "-n", "2", "-nev", "3", "-nth", "2",
+            "-jobid", "run"
+        ]
+        image = "/ospool/example/iebe.sif"
+        self.assert_exit(self.run_command(command + ["-singularity", image]), 0)
+        cpu = (self.directory/"singularity.submit").read_text()
+        self.assertIn("universe = vanilla", cpu)
+        self.assertIn(f'+SingularityImage = "osdf://{image}"', cpu)
+        self.assertIn("request_memory = 2 GB", cpu)
+        self.assertNotIn("request_gpus", cpu)
+
+        gpu_command = command + [
+            "--gpu", "-w", self.work, "-id", "7", "-seed", "17", "-mem", "12",
+            "-singularity", f"osdf://{image}"
+        ]
+        with self.parameters.open("a") as config:
+            config.write("music_dict = {'gpu_backend': 1, 'gpu_float': 0}\n")
+        original = self.parameters.read_bytes()
+        bayes = self.directory/"bayes point.txt"
+        bayes.write_text("gpu_backend 2\ngpu_float 0\nanalyze_HBT 0\n")
+        result = self.run_command(gpu_command + ["-bayes", bayes])
+        self.assert_exit(result, 0)
+        self.assertIn("condor_submit singularity.submit", result.stdout)
+        submit = (self.work/"singularity.submit").read_text()
+        for item in (
+                "universe = container", f"container_image = osdf://{image}",
+                "request_gpus = 1", "gpus_minimum_capability = 7.0",
+                "JobBatchName = iEBEMUSIC_run", "request_memory = 12 GB",
+                "arguments = parameters.py $(first_event) 3 2 17 bayes.dat",
+                "transfer_input_files = parameters.py, collect_job_results.py, bayes.dat",
+                "queue first_event from (\n7\n10\n)"):
+            self.assertIn(item, submit)
+        self.assertEqual((self.work/"bayes.dat").read_text(), "analyze_HBT 0\n")
+        self.assertEqual(bayes.read_text(),
+                         "gpu_backend 2\ngpu_float 0\nanalyze_HBT 0\n")
+        self.assertEqual(self.parameters.read_bytes(), original)
+        self.assertTrue((self.work/"log").is_dir())
+        self.assert_exit(
+            self.run_command(["bash", "-n", self.work/"run_singularity.sh"]), 0)
+
+        worker = self.directory/"worker"
+        self.assert_exit(
+            self.run_command([
+                sys.executable,
+                self.package/"generate_jobs.py",
+                "-c",
+                "OSG",
+                "-w",
+                worker,
+                "-par",
+                self.work/"parameters.py",
+                "-b",
+                self.work/"bayes.dat",
+                "-id",
+                "7",
+                "-seed",
+                "17",
+                "--nocopy",
+                "--continueFlag",
+            ]), 0)
+        music = (worker/"event_0/MUSIC/music_input_mode_2").read_text()
+        self.assertIn("gpu_backend  3\n", music)
+        self.assertIn("gpu_float  1\n", music)
+
+        cvmfs = "/cvmfs/singularity.opensciencegrid.org/example/iebe:cuda"
+        result = self.run_command(command + ["--gpu", "-singularity", cvmfs])
+        self.assert_exit(result, 0)
+        submit = (self.directory/"osg_gpu"/"singularity.submit").read_text()
+        self.assertIn(f"container_image = {cvmfs}", submit)
+        self.assertIn("transfer_container = False", submit)
+        self.assertIn("request_memory = 8 GB", submit)
 
     def test_array_scripts_use_the_published_directory(self):
         for cluster in ("csd3", "roihu"):

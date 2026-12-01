@@ -70,7 +70,7 @@ docker run --rm --gpus all iebe-music:ubuntu-cuda-local nvidia-smi
 ```
 
 On a cluster, run inside a GPU allocation. Generated Apptainer and
-Singularity jobs add `--nv` when the effective MUSIC `gpu_backend` is `3`.
+Singularity jobs add `--nv` when you pass `--gpu` or select MUSIC backend 3.
 For a manual launch, use the same option to bind the GPU devices and the host
 driver libraries. [Apptainer GPU support](https://apptainer.org/docs/user/main/gpu.html)
 
@@ -81,9 +81,10 @@ apptainer exec --nv iebe-music.sif nvidia-smi
 Launch a shell with GPU access and the current directory mounted as `/work`
 to run MUSIC. The CUDA images build MUSIC for NVIDIA V100
 (compute capability 7.0) and A100 (8.0) by default.
-Set `music_dict["gpu_backend"] = 3` in your parameter file to use it.
 Use `generate_singularity_jobs.py --gpu` to request GPU resources on
-Wayne State Grid, NERSC, or OSG. [GPU submission examples](../docs/2026-11-30-container-gpu-jobs.md)
+Wayne State Grid, NERSC, or OSG and set the MUSIC backend to 3 with FP32.
+An explicit backend 2 in your Python parameter file is preserved.
+[GPU submission examples](../docs/2026-11-30-container-gpu-jobs.md)
 See the [investigation report](../docs/2026-11-27-cuda-container.md) for
 architecture selection and a kernel smoke test.
 

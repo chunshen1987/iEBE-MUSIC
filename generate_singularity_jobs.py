@@ -374,16 +374,63 @@ work={work_path}
         shutil.copy2(bayes_file, event_folder)
 
 
-def check_parameters(code_package_path, par_dict, bayes_file, seed):
-    """Validate model inputs before creating jobs on the host."""
+def stage_container_parameters(code_package_path,
+                               staging,
+                               parameter_file,
+                               bayes_file,
+                               seed,
+                               *,
+                               gpu=False,
+                               osg_gpu=False):
+    """Validate model inputs and stage the settings used inside the container."""
     master = load_parameter_master(code_package_path)
-    master.update_parameters_dict(str(par_dict), seed)
+    master.update_parameters_dict(str(parameter_file), seed)
+    staged_parameters = staging/("parameters.py"
+                                 if osg_gpu else parameter_file.name)
+    if gpu:
+        gpu_settings = {"gpu_float": 1}
+        if ("gpu_backend" not in master.user_parameter_keys
+                or master.music_dict.get("gpu_backend") != 2):
+            gpu_settings["gpu_backend"] = 3
+        master.music_dict.update(gpu_settings)
+        override = (
+            "\n\n# MUSIC settings selected by --gpu\n"
+            f"music_dict = {{**globals().get('music_dict', {{}}), **{gpu_settings!r}}}\n"
+        )
+        staged_parameters.write_bytes(parameter_file.read_bytes()
+                                      + override.encode("ascii"))
+    else:
+        shutil.copy2(parameter_file, staged_parameters)
+
+    staged_bayes = None
     if bayes_file is not None:
-        master.update_parameters_bayesian(str(bayes_file))
+        staged_bayes = staging/("bayes.dat" if osg_gpu else bayes_file.name)
+        if gpu:
+            # The launcher reads Bayesian overrides after the Python dictionary.
+            with bayes_file.open("rb") as source, staged_bayes.open(
+                    "wb") as output:
+                for line in source:
+                    fields = line.split(None, 1)
+                    if not fields or fields[0] not in (b"gpu_backend",
+                                                       b"gpu_float"):
+                        output.write(line)
+        else:
+            shutil.copy2(bayes_file, staged_bayes)
+        master.update_parameters_bayesian(
+            str(staged_bayes if gpu else bayes_file))
     validate_run_parameters(master)
     master.set_derived_settings()
     master.configure_afterburner()
-    return master
+    return master, staged_parameters, staged_bayes
+
+
+def expected_hydro_events(parameters, n_hydro):
+    if (parameters.control_dict["initial_state_type"]
+            in ("IPGlasma", "IPGlasma+KoMPoST")
+            and parameters.ipglasma_dict["type"] == "minimumbias"):
+        # The inner generator may rescale the number of events.
+        return None
+    return n_hydro
 
 
 def main():
@@ -411,7 +458,7 @@ def main():
                               'Anvil, CSD3, and Roihu)'))
     parser.add_argument('--gpu', action='store_true',
                         help=('request one GPU per simulation on Wayne State Grid, '
-                              'NERSC or OSG (requires MUSIC gpu_backend = 3)'))
+                              'NERSC or OSG and set MUSIC GPU parameters'))
     parser.add_argument('-n',
                         '--n_jobs',
                         metavar='',
@@ -521,7 +568,8 @@ def main():
     collector = package_root / "utilities/collect_job_results.py"
 
     image = args.singularity
-    if cluster != "nersc" and "://" not in image:
+    if (cluster != "nersc" and "://" not in image
+            and not (osg_gpu and image.startswith("/cvmfs/"))):
         image = path.abspath(image)
         if not path.isfile(image):
             parser.error(f"Container image not found: {image}")
@@ -541,45 +589,46 @@ def main():
 
     account = args.account or default_account_list.get(cluster, "")
     try:
-        parameters = check_parameters(package_root, parameter_file, bayes_file,
-                                      args.random_seed)
-        walltime = parameters.control_dict["walltime"]
-        use_cuda = parameters.music_dict.get("gpu_backend", 0) == 3
-        if args.gpu and not use_cuda:
-            parser.error("--gpu requires music_dict['gpu_backend'] = 3")
-        expected_events = args.n_hydro_per_job
-        if (parameters.control_dict["initial_state_type"] in
-                ("IPGlasma", "IPGlasma+KoMPoST")
-                and parameters.ipglasma_dict["type"] == "minimumbias"):
-            # The inner generator may rescale the number of events.
-            expected_events = None
+        with staged_job_directory(destination) as staging:
+            parameters, staged_parameters, staged_bayes = stage_container_parameters(
+                package_root,
+                staging,
+                parameter_file,
+                bayes_file,
+                args.random_seed,
+                gpu=args.gpu,
+                osg_gpu=osg_gpu)
+            expected_events = expected_hydro_events(parameters,
+                                                    args.n_hydro_per_job)
+            if osg_gpu:
+                from Cluster_supports.OSG.generate_submission_script import write_gpu_campaign
+                write_gpu_campaign(staging, image, staged_bayes is not None,
+                                   collector, args.n_jobs, args.n_hydro_per_job,
+                                   args.n_threads, args.random_seed,
+                                   args.job_process_id, expected_events)
+            else:
+                walltime = parameters.control_dict["walltime"]
+                bind_gpu = args.gpu or parameters.music_dict.get(
+                    "gpu_backend", 0) == 3
+                n_transport = args.n_threads
+                if args.node_type.lower() == "knl":
+                    n_transport = max(1, args.n_threads // 4)
+                for job in range(args.n_jobs):
+                    first_event = args.job_process_id + job*args.n_hydro_per_job
+                    generate_event_folders(staging, destination, cluster, job,
+                                           image, launcher, staged_parameters,
+                                           staged_bayes, first_event,
+                                           args.n_hydro_per_job, n_transport,
+                                           args.n_threads, args.random_seed,
+                                           walltime, account, collector,
+                                           expected_events, bind_gpu, args.gpu)
+                generate_batch_scripts(staging, destination, cluster, args,
+                                       package_root, walltime, account)
         if osg_gpu:
-            from Cluster_supports.OSG.generate_submission_script import write_gpu_campaign
-            with staged_job_directory(destination) as staging:
-                write_gpu_campaign(
-                    staging, image, parameter_file, bayes_file, collector,
-                    args.n_jobs, args.n_hydro_per_job, args.n_threads,
-                    args.random_seed, args.job_process_id, expected_events)
             print(f"Generated {args.n_jobs} container jobs in {destination}")
             print("Submit with: cd " + quote(str(destination))
                   + " && condor_submit singularity.submit")
             return
-        with staged_job_directory(destination) as staging:
-            shutil.copy2(parameter_file, staging)
-            if bayes_file is not None:
-                shutil.copy2(bayes_file, staging)
-            n_transport = args.n_threads
-            if args.node_type.lower() == "knl":
-                n_transport = max(1, args.n_threads//4)
-            for job in range(args.n_jobs):
-                first_event = args.job_process_id + job*args.n_hydro_per_job
-                generate_event_folders(
-                    staging, destination, cluster, job, image, launcher,
-                    parameter_file, bayes_file, first_event, args.n_hydro_per_job,
-                    n_transport, args.n_threads, args.random_seed, walltime, account,
-                    collector, expected_events, use_cuda, args.gpu)
-            generate_batch_scripts(staging, destination, cluster, args,
-                                   package_root, walltime, account)
         helpers = ["utilities/collect_events_singularity.sh",
                    "utilities/combine_multiple_hdf5.py"]
         if cluster == "wsugrid":
