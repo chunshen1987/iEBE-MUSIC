@@ -114,7 +114,8 @@ done
             f"{extra_command}\n{outputs}\nexit {status}")
 
     def submit(self, initial_type="3DMCGlauber_dynamical", database="self",
-               photons=False, polarization=False, afterburner="decay"):
+               photons=False, polarization=False, afterburner="decay",
+               first_event=0, n_hydro=1):
         parameters = SimpleNamespace(
             control_dict=dict(save_ipglasma_results=False,
                               save_kompost_results=True,
@@ -125,8 +126,8 @@ done
             kompost_dict={"KoMPoSTInputs": {"OutputFileTag": "custom_kompost"}},
         )
         generate_jobs.generate_full_job_script(
-            "local", str(self.job), str(database), initial_type, 1, 0, 2, 2,
-            parameters, afterburner)
+            "local", str(self.job), str(database), initial_type, n_hydro,
+            first_event, 2, 2, parameters, afterburner)
         return subprocess.run(["bash", "submit_job.script"], cwd=self.job,
                               text=True, capture_output=True, check=False)
 
@@ -225,7 +226,8 @@ printf '0.25\n' > rapidity_shift.dat
         generate_jobs.generate_script_afterburner(str(self.job), False, 2, "")
         self.analysis(expected="0011")
         self.executable("Trasport_ev_1/iSS/iSS.e", """
-if [ "$1" = randomSeed=11 ]; then exit 9; fi
+if [ -e ../first_iteration ]; then exit 9; fi
+touch ../first_iteration
 printf '1' > particle_samples.bin
 """)
         self.assert_exit(self.submit(), 73)
@@ -235,6 +237,90 @@ printf '1' > particle_samples.bin
         self.assert_exit(self.submit(), 0)
         self.assertEqual((self.event / "particle_list_0.bin").read_bytes(),
                          b"0011")
+
+    def sampler_seeds(self, first_event=0, n_hydro=1):
+        log = self.job / "sampler_seeds"
+        log.unlink(missing_ok=True)
+        for worker in range(2):
+            self.executable(f"Trasport_ev_{worker}/iSS/iSS.e",
+                            'echo "$1" >> ../../sampler_seeds\n'
+                            f"printf '{worker}' > particle_samples.bin")
+        for event in range(first_event, first_event + n_hydro):
+            shutil.rmtree(self.job / f"EVENT_RESULTS_{event}", ignore_errors=True)
+        self.assert_exit(self.submit(first_event=first_event, n_hydro=n_hydro), 0)
+        return sorted(int(line.removeprefix("randomSeed="))
+                      for line in log.read_text().split())
+
+    def test_fixed_sampler_seeds_are_distinct_and_reproducible(self):
+        self.glauber()
+        self.analysis(expected="000111")
+        generate_jobs.generate_script_afterburner(str(self.job), False, 3, "")
+        together = self.sampler_seeds(n_hydro=2)
+        self.assertEqual(len(set(together)), 12)
+        self.assertTrue(all(1 <= seed <= 2**30 for seed in together))
+        # Seeds follow the event ID and not the position in the job.
+        self.assertEqual(sorted(self.sampler_seeds(0) + self.sampler_seeds(1)),
+                         together)
+        for base in (0, 11):
+            for worker in range(2):
+                self.write(f"Trasport_ev_{worker}/iSS/iSS_parameters.dat",
+                           f"randomSeed = {base}\n")
+            self.assertFalse(set(self.sampler_seeds()) & set(together))
+        for worker in range(2):
+            self.write(f"Trasport_ev_{worker}/iSS/iSS_parameters.dat",
+                       "randomSeed = -1\n")
+        self.assertEqual(self.sampler_seeds(), [-1]*6)
+
+    def test_afterburner_script_without_event_seed_separates_workers(self):
+        seeds = []
+        for worker in range(2):
+            self.executable(f"Trasport_ev_{worker}/iSS/iSS.e",
+                            'echo "$1" >> ../../sampler_seeds\n'
+                            "printf x > particle_samples.bin")
+            for base in (0, 10):
+                self.write(f"Trasport_ev_{worker}/iSS/iSS_parameters.dat",
+                           f"randomSeed = {base}\n")
+                hydro = self.job / f"Trasport_ev_{worker}/hydro_event"
+                hydro.mkdir()
+                for name in ("surface.dat", "music_input"):
+                    (hydro / name).write_text("x")
+                self.assert_exit(subprocess.run(
+                    ["bash", "run_afterburner.sh", str(worker)], cwd=self.job,
+                    text=True, capture_output=True), 0)
+        seeds = (self.job / "sampler_seeds").read_text().split()
+        self.assertEqual(len(set(seeds)), 4)
+        self.assertTrue(all(1 <= int(seed.removeprefix("randomSeed=")) <= 2**30
+                            for seed in seeds))
+
+    def glauber_seeds(self, first_event=0, n_hydro=1):
+        log = self.job / "glauber_seeds"
+        log.unlink(missing_ok=True)
+        for folder in self.job.glob("EVENT_RESULTS_*"):
+            shutil.rmtree(folder)
+        self.glauber()
+        executable = self.job / "3dMCGlauber/3dMCGlb.e"
+        self.executable("3dMCGlauber/3dMCGlb.e",
+                        'echo "$3" >> ../glauber_seeds\n'
+                        + executable.read_text())
+        self.assert_exit(self.submit(database="fixCentrality",
+                                     first_event=first_event,
+                                     n_hydro=n_hydro), 0)
+        return [int(seed) for seed in log.read_text().split()]
+
+    def test_glauber_seeds_follow_the_base_seed_and_event_id(self):
+        self.write("3dMCGlauber/input", "useQuarks  1\nseed  5\n")
+        together = self.glauber_seeds(0, 3)
+        self.assertEqual(len(set(together)), 3)
+        self.assertTrue(all(1 <= seed <= 2**30 for seed in together))
+        self.assertEqual([self.glauber_seeds(event)[0] for event in range(3)],
+                         together)
+        self.write("3dMCGlauber/input", "seed  0\n")
+        self.assertFalse(set(self.glauber_seeds(0, 3)) & set(together))
+        self.write("3dMCGlauber/input", "seed  -1\n")
+        self.assertEqual(self.glauber_seeds(0, 2), [-1, -1])
+        seeds = {driver.stage_seed(5, "3dMCGlauber", event)
+                 for event in range(100000)}
+        self.assertEqual(len(seeds), 100000)
 
     def test_integrated_urqmd_rejects_legacy_cache_and_failed_worker_output(self):
         self.glauber()
@@ -354,9 +440,11 @@ echo 'MUSIC run is Finished.'
         generate_jobs.generate_script_analyze_spvn(str(self.job), True, "")
         for worker in range(2):
             self.executable(f"Trasport_ev_{worker}/iSS/iSS.e", """
-printf '%s' "${1#randomSeed=}" | gzip -c > particle_samples.gz
-if [ "$1" = randomSeed=10 ]; then
+if [ ! -e first_sample.gz ]; then
+    printf 10 | gzip -c > particle_samples.gz
     ln particle_samples.gz first_sample.gz
+else
+    printf 11 | gzip -c > particle_samples.gz
 fi
 """)
             self.executable(

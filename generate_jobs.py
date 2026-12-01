@@ -459,7 +459,11 @@ rm -fr ../hydro_event
 
 def generate_script_afterburner(folder_name, HBT_flag, nIter: int,
                                 logfile: str, *, gzip_output=False):
-    """Run iSS sampling and its configured afterburner in each worker."""
+    """Run iSS sampling and its configured afterburner in each worker.
+
+    The driver passes the event seed as the second argument. Without it, the
+    script starts from randomSeed in the iSS parameter file.
+    """
     working_folder = folder_name
 
     script = open(path.join(working_folder, "run_afterburner.sh"), "w")
@@ -468,6 +472,7 @@ def generate_script_afterburner(folder_name, HBT_flag, nIter: int,
 unalias ls 2>/dev/null
 
 SubEventId=$1
+eventSeed=$2
 
 (
 set -e -o pipefail
@@ -480,14 +485,17 @@ surfaceFile=`ls hydro_event | grep "surface"`
 """)
     samples = "particle_samples.gz" if gzip_output else "particle_samples.bin"
     particles = "particle_samples.gz" if gzip_output else "particle_list.bin"
-    script.write(f"samples={samples}\nparticles={particles}\n")
-    script.write(f"for ((iev = 0; iev < {nIter}; ++iev)); do\n")
+    script.write(f"samples={samples}\nparticles={particles}\nnIter={nIter}\n")
+    script.write("for ((iev = 0; iev < nIter; ++iev)); do\n")
     script.write("""
     export OMP_NUM_THREADS=1
     cd iSS
-    RANDOMSEED=`cat iSS_parameters.dat | grep "randomSeed" | cut -f 3 -d " "`
-    if [ $RANDOMSEED != "-1" ]; then
-        RANDOMSEED=$((RANDOMSEED + iev))
+    RANDOMSEED=${eventSeed:-$(awk '$1 == "randomSeed" {print int($3)}' iSS_parameters.dat)}
+    if [ "$RANDOMSEED" -ge 0 ]; then
+        # a distinct seed in [1, 2^30] for every worker and iteration
+        RANDOMSEED=$((1 + (RANDOMSEED + (1 << 30) - 1 + (SubEventId*nIter + iev)*0x9E3779B1) % (1 << 30)))
+    else
+        RANDOMSEED=-1
     fi
     mkdir -p results
     rm -fr results/*
@@ -960,7 +968,8 @@ def main():
                         metavar='',
                         type=int,
                         default='-1',
-                        help='Random Seed (-1: according to system time)')
+                        help='Random Seed (-1: according to system time; OSG jobs '
+                        'require a nonnegative seed)')
     parser.add_argument('--nocopy', action='store_true')
     parser.add_argument("--continueFlag", action="store_true",
                         help="reuse a complete existing job directory")
@@ -990,7 +999,10 @@ def main():
     code_package_path = str(package_root)
     seed = args.random_seed
     if cluster_name == "osg":
-        seed = max(seed, 0) + args.job_process_id
+        if seed < 0:
+            # Checkpointed jobs regenerate their inputs and need a fixed seed.
+            parser.error("OSG jobs require a nonnegative --random_seed")
+        seed += args.job_process_id
         args.nocopy = True
 
     try:

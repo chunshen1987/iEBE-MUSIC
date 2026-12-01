@@ -428,7 +428,8 @@ for event in range(int(start), int(start) + int(count)):
         (job / "partial").touch()
         self.assert_exit(self.run_command(["bash", script]), 1)
         self.assertFalse(result.exists())
-        raw = job / "playground_job folder_0/event_0/EVENT_RESULTS_7/spvn_results_7.h5"
+        work, = job.glob("playground_job folder_*_0")
+        raw = work / "event_0/EVENT_RESULTS_7/spvn_results_7.h5"
         self.assertTrue(raw.is_file())
 
         (job / "partial").unlink()
@@ -438,11 +439,117 @@ for event in range(int(start), int(start) + int(count)):
         self.assertEqual(argv[-1], bayes.name)
         with h5py.File(result, "r") as archive:
             self.assertEqual(set(archive), {"spvn_results_7", "spvn_results_8"})
-        diagnostics = job / "temp/playground_job folder_0/URQMD_RESULTS"
+        diagnostics = job / "temp" / work.name / "URQMD_RESULTS"
         self.assertTrue((diagnostics / "particle_list_7.bin").is_file())
         self.assertTrue((diagnostics / "particle_list_8.gz").is_file())
         (job / "fail-launch").touch()
         self.assert_exit(self.run_command(["bash", script]), 0)
+
+    def test_node_local_work_is_private_to_a_campaign_and_removed(self):
+        launcher = self.directory / "run fixture.py"
+        launcher.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+import h5py
+folder = Path(sys.argv[1], "event_0", "EVENT_RESULTS_0")
+folder.mkdir(parents=True, exist_ok=True)
+if not Path("partial").exists():
+    with h5py.File(folder / "spvn_results_0.h5", "w") as archive:
+        archive.create_group("spvn_results_0").create_dataset("value", data=1)
+""")
+        original = self.parameters.read_text()
+        for keep in (False, True):
+            self.parameters.write_text(
+                original + f"control_dict['save_kompost_results'] = {keep}\n")
+            paths = []
+            for parent in ("a", "b", "b"):
+                self.work = self.directory / parent / "campaign"
+                self.work.parent.mkdir(exist_ok=True)
+                self.assert_exit(self.generate("-c", "wsugrid", "-exe", launcher,
+                                               container=True,
+                                               input_text="y\n"), 0)
+                script = (self.work / "event_0/submit_job.script").read_text()
+                paths.append(Path(next(line for line in script.splitlines()
+                                       if line.startswith("work="))[5:]))
+            self.assertEqual(len(set(paths)), 3)
+            self.addCleanup(shutil.rmtree, paths[-1], True)
+            (self.work / "event_0/partial").touch()
+            command = ["bash", self.work / "event_0/submit_job.script"]
+            self.assert_exit(self.run_command(command), 1)
+            self.assertTrue(paths[-1].is_dir())
+            (self.work / "event_0/partial").unlink()
+            self.assert_exit(self.run_command(command), 0)
+            self.assertTrue((self.work / "event_0/RESULTS_0.h5").is_file())
+            self.assertEqual(paths[-1].is_dir(), keep)
+
+    def test_native_collection_keeps_results_until_they_are_combined(self):
+        utilities = ROOT / "utilities"
+        for name in ("collect_events.sh", "combine_multiple_hdf5.py"):
+            shutil.copy2(utilities / name, self.directory)
+        for name, body in (
+                # GNU ls option on systems without it
+                ("ls", '[ "$1" = --color=none ] && shift\nexec /bin/ls "$@"'),
+                ("h5copy", "exit 1")):
+            self.write(self.bin / name, f"#!/bin/bash\n{body}\n")
+            (self.bin / name).chmod(0o700)
+        # The combiner calls h5copy, which the test environment may not have.
+        copy = ("#!" + sys.executable + "\n"
+                "import sys, h5py\n"
+                "o = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n"
+                "with h5py.File(o['-i']) as i, h5py.File(o['-o'], 'a') as f:\n"
+                "    i.copy(o['-s'], f, o['-d'])\n")
+        self.environment["PATH"] = (str(self.bin) + os.pathsep
+                                    + str(Path(sys.executable).parent)
+                                    + os.pathsep + self.environment["PATH"])
+        run = self.directory / "run"
+        (run / "model_parameters").mkdir(parents=True)
+        (run / "parameters_dict_test.py").touch()
+
+        def add_result(job, value):
+            event = run / f"event_{job}" / "EVENT_RESULTS_0"
+            event.mkdir(parents=True, exist_ok=True)
+            with h5py.File(event / "spvn_results_0.h5", "w") as archive:
+                archive.create_group("spvn_results_0")["value"] = value
+            (event / "particle_list_0.bin").write_text(str(value))
+
+        def values():
+            with h5py.File(self.directory / "out/run/run.h5") as archive:
+                return sorted(int(archive[name]["value"][()]) for name in archive)
+
+        # Minimum-bias jobs can reuse event IDs in different centrality bins.
+        add_result(0, 1)
+        add_result(1, 2)
+        command = ["bash", "./collect_events.sh", "run", "out"]
+        self.assert_exit(self.run_command(command), 1)
+        kept = list((self.directory / "out/run/SPVN_RESULTS").glob("*.h5"))
+        self.assertEqual(len(kept), 2)
+        self.write(self.bin / "h5copy", copy)
+        self.assert_exit(self.run_command(command), 0)
+        self.assertEqual(values(), [1, 2])
+        particles = (self.directory / "out/run/URQMD_RESULTS").iterdir()
+        self.assertEqual(sorted(f.read_text() for f in particles), ["1", "2"])
+        add_result(0, 3)
+        self.assert_exit(self.run_command(command), 0)
+        self.assertEqual(values(), [1, 2, 3])
+        self.assert_exit(self.run_command(command), 0)
+        self.assertEqual(values(), [1, 2, 3])
+
+    def test_osg_seeds_are_fixed_at_submission(self):
+        result = self.generate("-c", "osg", "-seed", "-1")
+        self.assert_exit(result, 2)
+        self.assertIn("nonnegative --random_seed", result.stderr)
+        seeds = []
+        for name in ("a", "b"):
+            self.work = self.directory / name
+            self.assert_exit(self.generate(
+                "-c", "osg", "--gpu", "-singularity",
+                "osdf:///ospool/example/iebe.sif", container=True), 0)
+            submit = (self.work / "singularity.submit").read_text()
+            arguments = next(line for line in submit.splitlines()
+                             if line.startswith("arguments"))
+            seeds.append(int(arguments.rstrip('"').split()[-1]))
+        self.assertTrue(all(seed >= 0 for seed in seeds))
+        self.assertNotEqual(*seeds)
 
     def test_cuda_container_jobs_bind_host_gpu_for_simulation(self):
         with self.parameters.open("a") as config:

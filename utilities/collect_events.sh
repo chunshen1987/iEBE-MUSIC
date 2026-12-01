@@ -38,6 +38,20 @@ hydro_folder_name="hydro_results_"
 UrQMD_file_name="particle_list_"
 spvn_folder_name="spvn_results_"
 
+# move a file into a folder without replacing a file of the same name, which
+# another job or an earlier collection may have put there
+move_without_overwrite() {
+    local source=$1 folder=$2 label=$3
+    local name target count=0
+    name=$(basename "$source")
+    target="$folder/$name"
+    while [ -e "$target" ]; do
+        target="$folder/${label}_${count}_$name"
+        count=$((count + 1))
+    done
+    mv "$source" "$target"
+}
+
 total_eventNum=0
 collected_eventNum=0
 for ijob in `ls --color=none $fromFolder | grep "event" `;
@@ -62,10 +76,10 @@ do
             fi
             for urqmd_file in "${eventsPath}/${iev}/${UrQMD_file_name}"*"${event_id}".{bin,gz}; do
                 if [ -f "$urqmd_file" ]; then
-                    mv "$urqmd_file" "$target_urqmd_folder"
+                    move_without_overwrite "$urqmd_file" "$target_urqmd_folder" "$ijob" || exit 1
                 fi
             done
-            mv ${eventsPath}/${iev}/${spvn_folder_name}*${event_id}.h5 $target_spvn_folder
+            move_without_overwrite ${eventsPath}/${iev}/${spvn_folder_name}*${event_id}.h5 "$target_spvn_folder" "$ijob" || exit 1
             ((collected_eventNum++))
         fi
         ((total_eventNum++))
@@ -75,8 +89,20 @@ done
 echo "Collected events number: " $collected_eventNum " out of " $total_eventNum
 
 if [ -f ${target_folder}/${folderName}.h5 ]; then
-    mv ${target_folder}/${folderName}.h5 ${target_spvn_folder}
+    move_without_overwrite "${target_folder}/${folderName}.h5" "${target_spvn_folder}" "combined" || exit 1
 fi
-./combine_multiple_hdf5.py ${target_spvn_folder}
-mv SPVN_RESULTS.h5 ${target_folder}/${folderName}.h5
+if [ -z "$(find "$target_spvn_folder" -name '*.h5' -print -quit)" ]; then
+    echo "no results to combine"
+    rmdir "$target_spvn_folder"
+    exit 0
+fi
+# if combining fails, the results stay in SPVN_RESULTS, and collecting again
+# retries
+combineScript=`pwd`/combine_multiple_hdf5.py
+rm -f ${target_folder}/SPVN_RESULTS.h5
+if ! (cd ${target_folder} && "${combineScript}" SPVN_RESULTS); then
+    echo "combining the results failed; they are kept in ${target_spvn_folder}"
+    exit 1
+fi
+mv ${target_folder}/SPVN_RESULTS.h5 ${target_folder}/${folderName}.h5 || exit 1
 rm -fr $target_spvn_folder

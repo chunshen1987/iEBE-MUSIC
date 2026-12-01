@@ -7,6 +7,7 @@ from os import path, remove, makedirs, replace
 import tarfile
 from glob import glob
 from filecmp import cmp
+from hashlib import sha256
 import sys
 import time
 from pathlib import Path
@@ -31,6 +32,11 @@ SPIN_OUTPUT_PATTERNS = (
     "Smu_Thermal_*.dat", "Rspin_*.dat",
 )
 STAGE_COMPLETE = ".complete"
+# Seeds are in [1, 2^30], the range iSS uses for its own clock seeds. The odd
+# stride keeps consecutive indices distinct and far apart modulo 2^30. The
+# same stride is written into run_afterburner.sh by generate_jobs.py.
+SEED_RANGE = 1 << 30
+SEED_STRIDE = 0x9E3779B1
 
 
 def nonempty_file(filename):
@@ -97,6 +103,36 @@ def discard_hydro_dependents(final_results_folder, event_id):
     remove_particle_samples(final_results_folder, event_id)
 
 
+def stage_seed(base_seed, stage, index=0):
+    """Derive a reproducible seed for a stage, or -1 for a random seed.
+
+    Different indices of the same stage and base seed give different seeds.
+    """
+    if base_seed < 0:
+        return -1
+    digest = sha256(f"iEBE-MUSIC:{stage}:{base_seed}".encode()).digest()
+    start = int.from_bytes(digest[:8], "big")
+    return 1 + (start + index*SEED_STRIDE) % SEED_RANGE
+
+
+def input_seed(filename, parameter):
+    """Read the base seed from a "name value" or "name = value" input file."""
+    if Path(filename).is_file():
+        for line in Path(filename).read_text().splitlines():
+            fields = line.split("#", 1)[0].replace("=", " ").split()
+            if len(fields) > 1 and fields[0] == parameter:
+                return int(float(fields[1]))
+    return -1
+
+
+def glauber_seed(event_id, seed_add):
+    """Return the 3D-Glauber seed of an event, offset by the job argument."""
+    base = input_seed(Path("3dMCGlauber", "input"), "seed")
+    if seed_add > 0:
+        base = max(base, 0) + seed_add
+    return stage_seed(base, "3dMCGlauber", int(event_id))
+
+
 def toolkit_parameter(parameter):
     settings = Path("hadronic_afterburner_toolkit", "parameters.dat")
     if settings.is_file():
@@ -108,7 +144,7 @@ def toolkit_parameter(parameter):
     return None
 
 
-def stage_local_glauber_event(database, initial_type, iev, event_id, seed_add,
+def stage_local_glauber_event(database, initial_type, event_id, seed_add,
                              final_results_folder):
     """Use the event archive as the source of truth for the Glauber inputs."""
     dynamical = initial_type == "3DMCGlauber_dynamical"
@@ -146,8 +182,8 @@ def stage_local_glauber_event(database, initial_type, iev, event_id, seed_add,
                     for filename in folder.glob(pattern):
                         filename.unlink()
 
-        ran = np.random.default_rng().integers(1e8)
-        command = ["./3dMCGlb.e", "1", "input", str(seed_add + iev*ran)]
+        command = ["./3dMCGlb.e", "1", "input",
+                   str(glauber_seed(event_id, seed_add))]
         if database == "self":
             cen_min = mapEventIdToCentrality(event_id)
             command.extend([f"cenMin={cen_min}", f"cenMax={cen_min + 1}"])
@@ -176,7 +212,7 @@ def stage_local_glauber_event(database, initial_type, iev, event_id, seed_add,
     return True, str(initial_file)
 
 
-def get_initial_condition(database, initial_type, iev, event_id, seed_add,
+def get_initial_condition(database, initial_type, event_id, seed_add,
                           final_results_folder):
     """Fetch or generate the initial state and stage it for the next code."""
     if "IPGlasma" in initial_type:
@@ -219,9 +255,8 @@ def get_initial_condition(database, initial_type, iev, event_id, seed_add,
     elif initial_type in ("3DMCGlauber_dynamical", "3DMCGlauber_participants"):
         if (initial_type == "3DMCGlauber_participants"
                 or database in ("self", "fixCentrality")):
-            return stage_local_glauber_event(database, initial_type, iev,
-                                             event_id, seed_add,
-                                             final_results_folder)
+            return stage_local_glauber_event(database, initial_type, event_id,
+                                             seed_add, final_results_folder)
         filename = fecth_an_3DMCGlauber_event(database, event_id)
         shutil.copyfile(filename, "MUSIC/initial/strings.dat")
         return True, filename
@@ -402,9 +437,9 @@ def prepare_surface_files_for_transport(final_results_folder,
     return True
 
 
-def run_transport_event(event_id):
+def run_transport_event(worker_id, seed):
     """Return the exit status of a single afterburner worker."""
-    return call(["bash", "./run_afterburner.sh", str(event_id)])
+    return call(["bash", "./run_afterburner.sh", str(worker_id), str(seed)])
 
 
 def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
@@ -448,9 +483,14 @@ def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
     ]
     for filename in worker_files:
         filename.unlink(missing_ok=True)
+    # Each worker offsets the event seed by its own index and iteration.
+    seed = stage_seed(
+        input_seed(Path("Trasport_ev_0", "iSS", "iSS_parameters.dat"),
+                   "randomSeed"), f"iSS:{event_id}")
     # The workers spend their time in separate simulator processes.
     with ThreadPoolExecutor(max_workers=n_transport) as pool:
-        statuses = list(pool.map(run_transport_event, range(n_transport)))
+        statuses = list(pool.map(run_transport_event, range(n_transport),
+                                 [seed]*n_transport))
 
     for iev, (status, filename) in enumerate(zip(statuses, worker_files)):
         if status != 0 or not nonempty_file(filename):
@@ -757,7 +797,7 @@ def main(para_dict_):
         print(f"[{curr_time}] Getting initial conditions ...", flush=True)
         try:
             init_status, ifile = get_initial_condition(
-                initial_condition, initial_type, iev, idx0 + iev,
+                initial_condition, initial_type, idx0 + iev,
                 para_dict_['seed_add'], final_results_folder)
             if init_status and initial_type == "3DMCGlauber_consttau":
                 filename = path.basename(ifile)

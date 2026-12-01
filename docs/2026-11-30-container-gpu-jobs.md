@@ -110,6 +110,8 @@ starts 0, 2, 4, and 6 as `$(first_event)`. The native OSG generator
 adds each slot's starting event ID to the base seed. Use `-seed` to
 choose a different base seed and `-w` to generate both versions in
 separate campaign directories.
+Without `-seed`, the top-level OSG generator draws and records a base
+seed. [Seed handling](2026-12-01-job-generation-and-driver-audit.md#fixes)
 
 ## Verification
 

@@ -10,6 +10,7 @@ import shutil
 import argparse
 from math import isfinite
 from pathlib import Path
+from secrets import randbelow, token_hex
 from shlex import quote
 
 from utilities.job_generation import (load_parameter_master, mpi_layout,
@@ -317,12 +318,15 @@ def generate_event_folders(staging, destination, cluster, job,
                            image, launcher, parameter_file, bayes_file,
                            first_event, n_hydro, n_transport, n_threads, seed,
                            walltime, account, collector, expected_events,
-                           use_cuda, gpu):
+                           use_cuda, gpu, campaign_id, keep_work):
     """Stage the inputs and generate a launcher that publishes one archive."""
     event_folder = staging / f"event_{job}"
     event_folder.mkdir()
     launch_folder = destination / event_folder.name
-    scratch_name = f"playground_{destination.name}_{job}"
+    # The campaign ID keeps node-local folders of other campaigns, including
+    # earlier ones at the same path, from being resumed by this one.
+    scratch_name = f"playground_{destination.name}_{campaign_id}_{job}"
+    scratch = {"stampede2": "/tmp", "csd3": "/local", "wsugrid": "/tmp"}
     if cluster == "roihu":
         work_path = ('"${TMPDIR:?TMPDIR is required on Roihu}"/'
                      + quote(scratch_name))
@@ -331,10 +335,10 @@ def generate_event_folders(staging, destination, cluster, job,
         work_path = quote(scratch_name)
         runtime = "shifter"
     else:
-        scratch = {"stampede2": "/tmp", "csd3": "/local", "wsugrid": "/tmp"}
         work_path = quote(path.join(scratch.get(cluster, ""), scratch_name))
         runtime = "apptainer exec" if cluster == "wsugrid" and gpu else "singularity exec"
 
+    node_local = cluster == "roihu" or cluster in scratch
     if cluster == "nersc":
         launch = runtime
     else:
@@ -365,6 +369,9 @@ work={work_path}
 {launch} {" ".join(arguments)}
 {collect} --work "$work"
 """)
+        if node_local and not keep_work:
+            # reached only after the results were published (set -e)
+            script.write('rm -rf -- "$work"\n')
 
     for filename in (launcher, parameter_file, collector):
         shutil.copy2(filename, event_folder)
@@ -592,6 +599,11 @@ def main():
             parser.error(f"Conflicting job input name: {filename.name}")
         reserved.add(filename.name)
 
+    seed = args.random_seed
+    if osg_gpu and seed < 0:
+        # OSG jobs need a fixed seed to resume from a checkpoint.
+        seed = randbelow(1 << 30)
+        print(f"Using random seed {seed} for the OSG campaign")
     account = args.account or default_account_list.get(cluster, "")
     try:
         with staged_job_directory(destination) as staging:
@@ -600,7 +612,7 @@ def main():
                 staging,
                 parameter_file,
                 bayes_file,
-                args.random_seed,
+                seed,
                 gpu=args.gpu)
             expected_events = expected_hydro_events(parameters,
                                                     args.n_hydro_per_job)
@@ -613,7 +625,7 @@ def main():
                                args.n_jobs,
                                args.n_hydro_per_job,
                                args.n_threads,
-                               args.random_seed,
+                               seed,
                                args.job_process_id,
                                expected_events,
                                gpu=True,
@@ -625,15 +637,20 @@ def main():
                 n_transport = args.n_threads
                 if args.node_type.lower() == "knl":
                     n_transport = max(1, args.n_threads // 4)
+                campaign_id = token_hex(6)
+                # the collector does not copy saved initial-state folders
+                keep_work = (parameters.control_dict["save_ipglasma_results"]
+                             or parameters.control_dict["save_kompost_results"])
                 for job in range(args.n_jobs):
                     first_event = args.job_process_id + job*args.n_hydro_per_job
                     generate_event_folders(staging, destination, cluster, job,
                                            image, launcher, staged_parameters,
                                            staged_bayes, first_event,
                                            args.n_hydro_per_job, n_transport,
-                                           args.n_threads, args.random_seed,
+                                           args.n_threads, seed,
                                            walltime, account, collector,
-                                           expected_events, bind_gpu, args.gpu)
+                                           expected_events, bind_gpu, args.gpu,
+                                           campaign_id, keep_work)
                 generate_batch_scripts(staging, destination, cluster, args,
                                        package_root, walltime, account)
         if osg_gpu:
