@@ -675,6 +675,9 @@ hadronic_afterburner_toolkit_dict = {
         0.5,  # maximum value of rapidity integration range for mid-rapidity observables 
     'rap_type': 1,  # 0: for pseudo-rapidity; 1: for rapidity
     'rapidity_distribution': 1,  # 1: output particle rapidity distribution 
+    'output_rapidity_covariance':
+        0,  # 1: output dN/dy and dN/deta bin-count covariance matrices
+    # (only effective when rapidity_distribution == 1)
     'n_rap': 141,  # numpber of points in rapidity distr.
     'rapidity_dis_min': -7.0,  # minimum value of particle rapidity distribution
     'rapidity_dis_max': 7.0,  # maximum value of particle rapidity distribution

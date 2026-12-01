@@ -41,7 +41,7 @@ get_pinned https://github.com/chunshen1987/photonEmission_hydroInterface \
 
 # download hadronic afterner (dev branch)
 get_pinned https://github.com/chunshen1987/hadronic_afterburner_toolkit \
-    bd15f0283bcc835a89271bfa2b8ab0d1c6382234 hadronic_afterburner_toolkit_code
+    fc4a1c6ec2c3c8e658e2f033adf6afcc56cd4af2 hadronic_afterburner_toolkit_code
 
 # download nucleus configurations for 3D-Glauber
 (cd 3dMCGlauber_code/tables; bash download_nucleusTables.sh;)

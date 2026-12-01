@@ -4,6 +4,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Initial conditions and hadronic transport
 
+- The analysis toolkit writes rapidity covariance matrices only on request. The note covers the new `output_rapidity_covariance` parameter, the smaller default event archives, and an output comparison with the previous revision. [Optional rapidity covariance output](2026-12-01-toolkit-rapidity-covariance.md)
 - JAM2 is enabled in the default iSS build. The note covers runtime settings, analysis tables, and the generated-event smoke test. [JAM2 transport in iEBE-MUSIC](2026-11-29-iss-jam-transport.md)
 
 - iSS now rejects sampling mode 1 on 3+1D surfaces. The note covers the surface check, related sampler review fixes, and validation. [iSS sampler review update](2026-11-29-iss-sampling-review-update.md)
