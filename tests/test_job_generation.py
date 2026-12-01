@@ -1315,6 +1315,33 @@ sys.exit(max(abs(rank.poll()) for rank in ranks))
                 self.assertTrue(log.read_text().splitlines()[-1].startswith(
                     f"{tool} "))
                 self.assertIn(f"/{package}_code", log.read_text().splitlines()[-1])
+        # The default CUDA architectures are limited to those nvcc supports.
+        self.write(self.bin / "cmake", (self.bin / "cmake").read_text().replace(
+            "#!/bin/bash\n", '#!/bin/bash\nprintf "%s\\n" "$@" >> "$BUILD_LOG"\n'))
+        (self.bin / "cmake").chmod(0o700)
+        default = ["70", "75", "80", "86", "89", "90", "100", "120"]
+        for codes_supported, requested, expected in (
+                (default + ["52", "90a", "100a"], "",
+                 "70-real;75-real;80-real;86-real;89-real;90-real;100-real;120"),
+                (["50"] + default[:6], "",
+                 "70-real;75-real;80-real;86-real;89-real;90"),
+                (default[1:] + ["121"], "",
+                 "75-real;80-real;86-real;89-real;90-real;100-real;120"),
+                ([], "", "70-real;75-real;80-real;86-real;89-real;90-real;100-real;120"),
+                (default, "80;90", "80;90")):
+            with self.subTest(supported=codes_supported, requested=requested):
+                self.write(self.bin / "nvcc", "#!/bin/bash\n" + "".join(
+                    f"echo sm_{code}\n" for code in codes_supported)
+                    + ("" if codes_supported else "exit 1\n"))
+                (self.bin / "nvcc").chmod(0o700)
+                self.environment["CUDAARCHS"] = requested
+                self.assert_exit(build(), 0)
+                self.assertIn(f"-DCMAKE_CUDA_ARCHITECTURES={expected}",
+                              log.read_text().splitlines())
+        for name in ("osg", "ubuntu"):
+            self.assertIn('ARG CUDAARCHS="70-real;75-real;80-real;86-real;89-real;'
+                          '90-real;100-real;120"\n',
+                          (ROOT / f"docker/Dockerfile_{name}_cuda").read_text())
         # Staging the runtime files is part of the build.
         (codes / "MUSIC_code/utilities/sweeper.sh").unlink()
         self.assertNotEqual(build().returncode, 0)

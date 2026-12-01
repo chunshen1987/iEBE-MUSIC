@@ -14,7 +14,8 @@ RUN --mount=from=source_cache,target=/source-cache cd codes && ./compile_code_pa
 FROM builder AS cuda_builder
 
 ARG CUDA_TOOLKIT_VERSION
-ARG CUDAARCHS="70;80"
+# Native code for Volta to Blackwell, and PTX for newer GPUs (needs CUDA 12.8 or 12.9)
+ARG CUDAARCHS="70-real;75-real;80-real;86-real;89-real;90-real;100-real;120"
 ENV PATH=/usr/local/cuda/bin:${PATH}
 RUN --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh install_cuda \
     "cuda-nvcc-${CUDA_TOOLKIT_VERSION}" "cuda-cudart-devel-${CUDA_TOOLKIT_VERSION}" \

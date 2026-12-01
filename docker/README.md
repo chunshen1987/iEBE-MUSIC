@@ -55,7 +55,10 @@ docker build --build-arg IEBE_MUSIC_REF=devGPU \
 
 The EL9 CUDA file accepts `CUDA_TOOLKIT_VERSION` to select a CUDA package series,
 such as `12-8`. The Ubuntu CUDA file accepts `CUDA_VERSION` for both stages.
-Both accept `CUDAARCHS` for the MUSIC architectures. If you override
+Both accept `CUDAARCHS` for the MUSIC architectures. The default has native
+code for NVIDIA GPUs from Volta to Blackwell and PTX for newer ones. It needs
+CUDA 12.8 or 12.9, so set `CUDAARCHS` when selecting another CUDA release. A
+shorter list, such as `80;90`, builds faster. If you override
 `CUDA_BASE_IMAGE` with a custom Ubuntu 22.04 development image, set
 `CUDA_VERSION` to its matching release. To check `nvcc`, build with
 `--target cuda_builder` on OSG or `--target builder` on Ubuntu.

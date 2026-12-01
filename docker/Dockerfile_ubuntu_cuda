@@ -21,7 +21,8 @@ RUN python3 -m pip install --no-cache-dir cmake==3.31.6 \
     && /opt/iebe-python/bin/python -m pip install --no-cache-dir numpy h5py scipy
 
 ARG IEBE_MUSIC_REF
-ARG CUDAARCHS="70;80"
+# Native code for Volta to Blackwell, and PTX for newer GPUs (needs CUDA 12.8 or 12.9)
+ARG CUDAARCHS="70-real;75-real;80-real;86-real;89-real;90-real;100-real;120"
 WORKDIR /opt/iEBE-MUSIC
 # Git's HTTP/2 clone stalled in the Ubuntu 22.04 builder.
 RUN git config --global http.version HTTP/1.1 \

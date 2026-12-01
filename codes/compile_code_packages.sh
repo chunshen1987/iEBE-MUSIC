@@ -65,9 +65,19 @@ echo -e "${Green}compile KoMPoST ... ${NC}"
 # compile MUSIC
 music_cmake_options=(-Dcuda=OFF)
 if command -v nvcc >/dev/null 2>&1; then
-    # Docker builds typically have no visible GPU. An explicit architecture
-    # also embeds PTX for newer GPUs without relying on CMake's native mode.
-    music_cuda_architectures="${CUDAARCHS:-70;80}"
+    # Docker builds typically have no visible GPU. An explicit list does not
+    # rely on CMake's native mode. The last entry also embeds PTX for newer GPUs.
+    music_cuda_architectures="${CUDAARCHS:-}"
+    if [ -z "${music_cuda_architectures}" ]; then
+        # Volta to Blackwell, without those this nvcc does not support
+        supported=$(nvcc --list-gpu-code 2>/dev/null) || supported=""
+        for arch in 70 75 80 86 89 90 100 120; do
+            if [ -z "${supported}" ] || grep -qx "sm_${arch}" <<< "${supported}"; then
+                music_cuda_architectures+="${arch}-real;"
+            fi
+        done
+        music_cuda_architectures=${music_cuda_architectures%-real;}
+    fi
     music_cmake_options=(-Dcuda=ON
                          "-DCMAKE_CUDA_ARCHITECTURES=${music_cuda_architectures}")
     echo -e "${Green}compile MUSIC with CUDA (architectures: ${music_cuda_architectures}) ... ${NC}"
