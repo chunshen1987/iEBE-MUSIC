@@ -196,7 +196,8 @@ cd -- {quote(launch_folder)}
 export OMP_PROC_BIND=true
 export OMP_PLACES=threads
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
-exec srun python3 job_MPI_wrapper.py
+# srun does not inherit the CPUs per task from sbatch in all Slurm versions
+exec srun --cpus-per-task="$SLURM_CPUS_PER_TASK" python3 job_MPI_wrapper.py
 """)
 
 

@@ -293,8 +293,10 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
 """.format(singularityImage, queueName, n_nodes, nTasks, walltime, n_threads,
            account_line(account), quote(launch_folder), resources))
+    # srun does not inherit the CPUs per task from sbatch in all Slurm versions
     script.write(mpi_run_and_collect(
-        "srun -n $SLURM_NTASKS python3 job_MPI_wrapper.py",
+        "srun -n $SLURM_NTASKS --cpus-per-task=\"$SLURM_CPUS_PER_TASK\" "
+        "python3 job_MPI_wrapper.py",
         "collect_events_singularity.sh", "$SCRATCH/RESULTS"))
     script.close()
 

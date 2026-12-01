@@ -3,7 +3,7 @@
 - **Date** 2026-12-01
 - **Repository revision** `fce2703` (branch `devGPU`)
 - **Scope** `generate_jobs.py`, `generate_singularity_jobs.py`, `utilities/job_generation.py`, the scripts in `codes/`, and the `Cluster_supports/` and collection scripts they generate or launch. Pinned external sources were read for 3dMCGlauber `7ad59b4`, iSS `50c7335`, MUSIC `c95a313`, IP-Glasma `8b3b201`, and the hadronic afterburner toolkit `bd15f02`.
-- **Outcome** Findings 1 to 10 are fixed on `devGPU`, as described in [Fixes](#fixes). The others remain open. Finding text and line numbers describe the baseline revision.
+- **Outcome** Findings 1 to 12 are fixed on `devGPU`, as described in [Fixes](#fixes). The others remain open. Finding text and line numbers describe the baseline revision.
 
 "Reproduced" means shown with generated scripts and stub executables. "Code reading" means not executed. No physics executable, container, or scheduler was run.
 
@@ -54,6 +54,9 @@
 - **Minimum-bias containers (9).** The container and OSG generators now plan the centrality bins for the whole campaign, with the same allocation as native mode. Each job gets its database, first event, and event count. They are passed through a per-job parameter file with `type = fixed`, so existing images work. OSG campaigns stage one file per bin and queue the bin with each job. `centrality_plan.tsv` records the bin of every job, and the top-level parameter file keeps `minimumbias`. `-id` is now the first event within every bin, in native mode as well, where it was ignored. A pattern without a centrality placeholder is rejected, and a warning is printed if a bin's share differs from its width by more than 10%. An even distribution needs a multiple of 20 jobs and of 3 events per job. [Planning](../utilities/job_generation.py) · [Container generator](../generate_singularity_jobs.py) · [OSG generator](../Cluster_supports/OSG/generate_submission_script.py)
 - **Container collection with equal event IDs.** Different bins reuse event IDs, so container collection now keeps colliding hydro folders and particle files under job-labelled names. [Collector](../utilities/collect_events_singularity.sh)
 
+- **NERSC CPUs per task (11).** Native and container NERSC scripts pass `--cpus-per-task="$SLURM_CPUS_PER_TASK"` to `srun`. This is the allocated value, so it does not change Slurm versions that inherit it. [Native generator](../generate_jobs.py) · [Container generator](../generate_singularity_jobs.py)
+- **Build failures (12).** `compile_code_packages.sh` now uses `set -e` throughout and stops at the first failed command, including the toolkit build and the staging copies. `get_LHAPDF.sh` is the exception: a failure prints a warning. Its status is that of the PDF set download, which runs with cached quark tables do not need. The pinned CMake files link LHAPDF, so a missing library should still stop the build. [Build script](../codes/compile_code_packages.sh)
+
 **Compatibility.** Fixed-seed Glauber and iSS results differ from earlier revisions. IP-Glasma seeds and random (-1) runs outside OSG are unchanged. Existing job folders keep their old scripts, and containers need an image with the updated repository for the seed changes. Distinct seeds across different base seeds or event IDs of the transport stage rely on the hash, as in clock-seeded runs, and are not guaranteed. In-memory transport still maps base seed 0 to 1 when writing iSS parameters, so those two bases share transport seeds. An explicit `urqmd_seed`, `smash_seed`, or `jam_seed` still applies to every worker.
 
 **Regression checks.** Six new tests cover these fixes. They pass on the updated code and fail on the baseline. All 45 tests were run, with only the macOS path failure described below. No physics executable or scheduler was run. [Workflow tests](../tests/test_hydro_workflow.py) · [Generation tests](../tests/test_job_generation.py)
@@ -69,6 +72,8 @@
 **Minimum-bias checks.** For 20 jobs with 3 events, the Slurm, OSG, and native plans give every bin its width and use each database event once per bin. The inner native generator was run on two generated job files and selected the planned database and range. With `-id 0`, native plans for 24 combinations each of `minimumbias` and `fixed` are identical to the previous revision. All 57 tests were run with only the same macOS failure. No IPGlasma database, container, or HTCondor submission was used.
 
 **Minimum-bias limits.** The number of events in each database is not checked at generation; a job that runs past the end fails those events. The combined HDF5 file relabels colliding event groups with letters and does not record the bin. Under a fixed seed, equal event IDs in different bins share iSS seeds on different surfaces. Data from earlier minimum-bias container campaigns contain only 0–5% events. Repeated jobs used the same initial conditions.
+
+**Build and NERSC checks.** A stub build fails `make` in all seven packages, `cmake` in the six that use it, and the toolkit's `g++` step in turn. The script stops at the failing command with its status. The staging copy and LHAPDF warning are also covered. The toolkit block's commands were run for real under `set -e` on macOS and built the pinned revision. The other packages were not built, and no Slurm job was run. All 58 tests were run with only the same macOS failure.
 
 ## Baseline checks
 

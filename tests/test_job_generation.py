@@ -1002,6 +1002,11 @@ sys.exit(0 if len(good) == 3 else 73)
                     self.assertIn("cd -- '" + str(self.work) + "'", text)
                     self.assertRegex(text, r"(?m)^#SBATCH (--ntasks=|-n )3$")
                     self.assertNotIn("rm -fr", text)
+                    if cluster == "nersc":
+                        self.assertIn("#SBATCH --cpus-per-task=48\n", text)
+                        self.assertRegex(
+                            text, r'srun .*--cpus-per-task="\$SLURM_CPUS_PER_TASK" '
+                            "python3 job_MPI_wrapper.py")
                     self.assert_exit(self.run_command(["bash", "-n", script]), 0)
 
     def mpi_stand_ins(self, ranks):
@@ -1262,3 +1267,53 @@ sys.exit(max(abs(rank.poll()) for rank in ranks))
         for pattern in ("URQMD_RESULTS/*", "HYDRO_RESULTS/*/surface.dat"):
             self.assertEqual(sorted(f.read_text() for f in out.glob(pattern)),
                              ["0", "1"])
+
+    def test_compile_script_stops_at_the_first_failure(self):
+        packages = ("3dMCGlauber", "ipglasma", "kompost", "MUSIC",
+                    "photonEmission_hydroInterface", "iSS",
+                    "hadronic_afterburner_toolkit")
+        codes = self.directory / "build"
+        for name in packages:
+            (codes / f"{name}_code").mkdir(parents=True)
+        shutil.copy2(ROOT / "codes/compile_code_packages.sh", codes)
+        for name in ("MUSIC_code/example_inputfiles/IPGlasma_2D/music_input_mode_2",
+                     "MUSIC_code/utilities/sweeper.sh",
+                     "hadronic_afterburner_toolkit_code/parameters.dat",
+                     "hadronic_afterburner_toolkit_code/ebe_scripts/x.cpp"):
+            self.write(codes / name, "")
+        stub = ('#!/bin/bash\n'
+                'echo "$(basename "$0") $PWD" >> "$BUILD_LOG"\n'
+                'if [ "$(basename "$0")" = "$FAIL_TOOL" ] && '
+                '[[ "$PWD" == */"$FAIL_PACKAGE"_code* ]]; then exit 2; fi\n'
+                'while [ $# -gt 0 ]; do\n'
+                '    if [ "$1" = -o ]; then touch "$2"; fi\n    shift\ndone\n')
+        for name in ("cmake", "make", "g++"):
+            self.write(self.bin / name, stub)
+            (self.bin / name).chmod(0o700)
+        lhapdf = codes / "3dMCGlauber_code/get_LHAPDF.sh"
+        self.write(lhapdf, "#!/bin/bash\nexit 1\n")
+        lhapdf.chmod(0o700)
+        log = self.directory / "build.log"
+        self.environment["BUILD_LOG"] = str(log)
+
+        def build(package="none", tool="none"):
+            log.unlink(missing_ok=True)
+            self.environment.update(FAIL_PACKAGE=package, FAIL_TOOL=tool)
+            return subprocess.run(["bash", "compile_code_packages.sh"], cwd=codes,
+                                  env=self.environment, capture_output=True, text=True)
+
+        result = build()
+        self.assert_exit(result, 0)
+        self.assertIn("get_LHAPDF.sh failed", result.stdout)
+        failures = [(name, "make") for name in packages]
+        failures += [(name, "cmake") for name in packages if name != "kompost"]
+        failures.append(("hadronic_afterburner_toolkit", "g++"))
+        for package, tool in failures:
+            with self.subTest(package=package, tool=tool):
+                self.assert_exit(build(package, tool), 2)
+                self.assertTrue(log.read_text().splitlines()[-1].startswith(
+                    f"{tool} "))
+                self.assertIn(f"/{package}_code", log.read_text().splitlines()[-1])
+        # Staging the runtime files is part of the build.
+        (codes / "MUSIC_code/utilities/sweeper.sh").unlink()
+        self.assertNotEqual(build().returncode, 0)

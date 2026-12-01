@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# stop at the first failed command, also inside the build subshells
+set -e
+
 Green='\033[0;32m'
 NC='\033[0m'
 
@@ -29,7 +32,9 @@ number_of_cores_to_compile=$(( ${number_of_cores} > 10 ? 10 : ${number_of_cores}
 echo -e "${Green}compile 3dMCGlauber ... ${NC}"
 (
     cd 3dMCGlauber_code
-    ./get_LHAPDF.sh
+    # The cached quark tables can be used without the PDF sets this downloads.
+    # A missing LHAPDF library stops the build below.
+    ./get_LHAPDF.sh || echo "Warning: get_LHAPDF.sh failed"
     rm -fr build
     mkdir -p build
     cd build
@@ -37,10 +42,6 @@ echo -e "${Green}compile 3dMCGlauber ... ${NC}"
     make -j${number_of_cores_to_compile}
     make install
 )
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
 
 # compile IPGlasma
 echo -e "${Green}compile IPGlasma ... ${NC}"
@@ -53,10 +54,6 @@ echo -e "${Green}compile IPGlasma ... ${NC}"
     make -j${number_of_cores_to_compile}
     make install
 )
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
 
 # compile KoMPoST
 echo -e "${Green}compile KoMPoST ... ${NC}"
@@ -64,10 +61,6 @@ echo -e "${Green}compile KoMPoST ... ${NC}"
     cd kompost_code
     CXX=${CXXFlag} make
 )
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
 
 # compile MUSIC
 music_cmake_options=(-Dcuda=OFF)
@@ -82,7 +75,6 @@ else
     echo -e "${Green}compile MUSIC ... ${NC}"
 fi
 (
-    set -e
     cd MUSIC_code
     rm -fr build
     mkdir -p build
@@ -91,10 +83,6 @@ fi
     make -j${number_of_cores_to_compile}
     make install
 )
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
 mkdir -p MUSIC
 cp MUSIC_code/example_inputfiles/IPGlasma_2D/music_input_mode_2 MUSIC/
 cp MUSIC_code/utilities/sweeper.sh MUSIC/
@@ -111,15 +99,10 @@ echo -e "${Green}compile photonEmission_hydroInterface ... ${NC}"
     make -j${number_of_cores_to_compile}
     make install
 )
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
 
 # iSS resolves the transport and sampler dependencies during configuration.
 echo -e "${Green}compile iSS with UrQMD, SMASH, and microcanonical sampling (JAM: ${ISS_ENABLE_JAM:-ON}) ... ${NC}"
 (
-    set -e
     iss_cmake_options=(-Dlink_with_lib=OFF -DISS_ENABLE_URQMD=ON
                        -DISS_ENABLE_SMASH=ON -DISS_ENABLE_MICROCANONICAL=ON
                        -DISS_ENABLE_JAM="${ISS_ENABLE_JAM:-ON}")
@@ -141,10 +124,6 @@ echo -e "${Green}compile iSS with UrQMD, SMASH, and microcanonical sampling (JAM
     make -j${number_of_cores_to_compile}
     make install
 )
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
 
 # download hadronic afterner
 echo -e "${Green}compile hadronic afterburner toolkit ... ${NC}"
@@ -162,10 +141,6 @@ echo -e "${Green}compile hadronic afterburner toolkit ... ${NC}"
     ${CXXFlag} concatenate_binary_files.cpp -lz -o concatenate_binary_files.e
     mv concatenate_binary_files.e ../
 )
-status=$?
-if [ $status -ne 0 ]; then
-    exit $status
-fi
 mkdir -p hadronic_afterburner_toolkit
 cp hadronic_afterburner_toolkit_code/convert_to_binary.e hadronic_afterburner_toolkit/
 cp hadronic_afterburner_toolkit_code/concatenate_binary_files.e hadronic_afterburner_toolkit/
