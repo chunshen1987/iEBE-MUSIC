@@ -554,7 +554,7 @@ done
     script.close()
 
 
-def generate_script_analyze_spvn(folder_name, HBT_flag, logfile):
+def generate_script_analyze_spvn(folder_name, logfile):
     """This function generates script for analysis"""
     working_folder = folder_name
 
@@ -568,10 +568,6 @@ set -e -o pipefail
     script.write(
         "   ./hadronic_afterburner_tools.e analyze_HBT=0 2>&1 {0}\n".format(
             logfile))
-    if HBT_flag:
-        script.write(
-            "    python3 ./average_event_HBT_correlation_function.py .. results\n"
-        )
     script.write(")\n")
     script.close()
 
@@ -735,7 +731,7 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
         event_folder, HBT_flag, afterburner_nIter, logfile,
         gzip_output=para_dict.iss_dict["use_gzip_format"] != 0)
 
-    generate_script_analyze_spvn(event_folder, HBT_flag, logfile)
+    generate_script_analyze_spvn(event_folder, logfile)
 
     n_transport_folders = n_transport_per_hydro
     if para_dict.control_dict['compute_polarization']:

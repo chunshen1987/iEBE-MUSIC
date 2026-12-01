@@ -87,7 +87,7 @@ done
         self.analysis()
         generate_jobs.generate_script_hydro(str(self.job), 2, True)
         generate_jobs.generate_script_afterburner(str(self.job), False, 1, "")
-        generate_jobs.generate_script_analyze_spvn(str(self.job), False, "")
+        generate_jobs.generate_script_analyze_spvn(str(self.job), "")
         generate_jobs.generate_script_photon(str(self.job), 2, "")
         generate_jobs.generate_script_kompost(str(self.job), 2, "")
         generate_jobs.generate_script_ipglasma(str(self.job), 2, 0, "")
@@ -433,11 +433,11 @@ echo 'MUSIC run is Finished.'
 
     def test_gzip_sampling_and_hbt_workers_use_the_event_rapidity_shift(self):
         self.glauber()
-        self.write("hadronic_afterburner_toolkit/parameters.dat", "read_in_mode = 10\n")
+        self.write("hadronic_afterburner_toolkit/parameters.dat", "read_in_mode = 10\nanalyze_HBT = 1\n")
         self.analysis(gzip_output=True, expected="10111011")
         generate_jobs.generate_script_afterburner(str(self.job), True, 2, "",
                                                   gzip_output=True)
-        generate_jobs.generate_script_analyze_spvn(str(self.job), True, "")
+        generate_jobs.generate_script_analyze_spvn(str(self.job), "")
         for worker in range(2):
             self.executable(f"Trasport_ev_{worker}/iSS/iSS.e", """
 if [ ! -e first_sample.gz ]; then
@@ -455,18 +455,92 @@ test results/particle_samples.gz -ef ../iSS/first_sample.gz || exit 9
 test "$(gzip -cd results/particle_samples.gz)" = 1011 || exit 9
 echo 1 > results/HBT_test.dat
 """)
-        self.write("hadronic_afterburner_toolkit/"
-                   "average_event_HBT_correlation_function.py", """
-from pathlib import Path
-for worker in range(2):
-    assert Path(f"../Trasport_ev_{worker}/transport_results/HBT_test.dat").is_file()
-Path("results/HBT_test.dat").write_text("1 2")
-""")
         self.assert_exit(self.submit(), 0)
         self.assertEqual(gzip.decompress((self.event / "particle_list_0.gz").read_bytes()),
                          b"10111011")
         with h5py.File(self.archive) as output:
             self.assertIn("HBT_test.dat", output["spvn_results_0"])
+
+    def hbt_workers(self, values):
+        """HBT stubs whose output is value + 100 times the event ID."""
+        for worker, value in enumerate(values):
+            self.executable(
+                f"Trasport_ev_{worker}/hadronic_afterburner_toolkit/"
+                "hadronic_afterburner_tools.e", f"""
+event=$(sed 's/[^0-9]//g' ../hydro_event/music_input)
+value=$(({value} + 100*event))
+printf '# q same\\n0.5 %s\\n1.5 %s\\n' $value $((2*value)) > results/HBT_test.dat
+""")
+
+    def hbt_dataset(self, event):
+        filename = self.job / f"EVENT_RESULTS_{event}/spvn_results_{event}.h5"
+        with h5py.File(filename) as output:
+            dataset = output[f"spvn_results_{event}/HBT_test.dat"]
+            return dataset[:].tolist(), dataset.attrs["header"]
+
+    def set_up_hbt(self):
+        self.write("3dMCGlauber/input", "seed  5\n")
+        self.glauber()
+        # Let MUSIC label its output by a running event number.
+        self.executable("MUSIC/MUSIChydro", """
+count=$(cat ../hydro_count 2>/dev/null || echo 0)
+echo $((count + 1)) > ../hydro_count
+printf 'surface' > surface.dat
+printf "event $count" > music_input
+""")
+        self.write("hadronic_afterburner_toolkit/parameters.dat",
+                   "read_in_mode = 9\nanalyze_HBT = 1\n")
+        generate_jobs.generate_script_afterburner(str(self.job), True, 1, "")
+        # The spin worker folder does not take part in the HBT average.
+        self.write("Trasport_ev_2/transport_results/HBT_test.dat", "9 9\n9 9\n")
+        self.hbt_workers((1, 4))
+
+    def test_hbt_output_is_averaged_over_workers_and_archived(self):
+        self.set_up_hbt()
+        self.assert_exit(self.submit(), 0)
+        values, header = self.hbt_dataset(0)
+        self.assertEqual(values, [[0.5, 2.5], [1.5, 5.0]])
+        self.assertEqual(header, b"# q same\n")
+        self.assertFalse((self.event / "HBT_results_0").exists())
+
+    def test_retried_analysis_uses_the_hbt_results_of_its_event(self):
+        self.set_up_hbt()
+        self.analysis('if [ ! -e ../failed_once ]; then '
+                      'touch ../failed_once; exit 9; fi')
+        self.assert_exit(self.submit(n_hydro=2), 73)
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(self.hbt_dataset(1)[0], [[0.5, 102.5], [1.5, 205.0]])
+        for worker in range(2):
+            self.executable(f"Trasport_ev_{worker}/iSS/iSS.e", "exit 9")
+        result = self.submit(n_hydro=2)
+        self.assert_exit(result, 0)
+        self.assertIn("Reusing afterburner results", result.stdout)
+        self.assertEqual(self.hbt_dataset(0)[0], [[0.5, 2.5], [1.5, 5.0]])
+
+    def test_reused_samples_without_hbt_results_rerun_transport(self):
+        self.set_up_hbt()
+        self.analysis(status=9)
+        self.assert_exit(self.submit(), 73)
+        for name in ("particle_list_0.bin.complete", f"HBT_results_0/{driver.STAGE_COMPLETE}"):
+            self.assertTrue((self.event / name).is_file())
+        shutil.rmtree(self.event / "HBT_results_0")
+        self.analysis()
+        self.hbt_workers((3, 5))
+        self.assert_exit(self.submit(), 0)
+        self.assertEqual(self.hbt_dataset(0)[0], [[0.5, 4.0], [1.5, 8.0]])
+
+    def test_inconsistent_hbt_output_fails_the_event(self):
+        self.set_up_hbt()
+        for body in ("echo 1 2 > results/HBT_test.dat",
+                     "echo 1 2 > results/HBT_other.dat", "true"):
+            with self.subTest(body=body):
+                self.executable("Trasport_ev_1/hadronic_afterburner_toolkit/"
+                                "hadronic_afterburner_tools.e", body)
+                self.assert_exit(self.submit(), 73)
+                self.assertFalse((self.event / "particle_list_0.bin").exists())
+                self.assertFalse((self.event / "HBT_results_0").exists())
+        self.hbt_workers((1, 4))
+        self.assert_exit(self.submit(), 0)
 
     def test_legacy_checkpoint_ignores_input_links(self):
         name = "EVENT_RESULTS_0/photon_results_0/evolution_all_xyeta.dat"

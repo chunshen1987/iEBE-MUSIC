@@ -31,6 +31,7 @@ SPIN_OUTPUT_PATTERNS = (
     "Smu_dpTdphi_*.dat", "Smu_phi_*.dat", "Smu_pT_*.dat", "Smu_y_*.dat",
     "Smu_Thermal_*.dat", "Rspin_*.dat",
 )
+HBT_OUTPUT_PATTERN = "HBT*"
 STAGE_COMPLETE = ".complete"
 # Seeds are in [1, 2^30], the range iSS uses for its own clock seeds. The odd
 # stride keeps consecutive indices distinct and far apart modulo 2^30. The
@@ -87,7 +88,14 @@ def mapEventIdToCentrality(event_id):
     return (centrality)
 
 
+def hbt_results_folder(final_results_folder, event_id):
+    return Path(final_results_folder, f"HBT_results_{event_id}")
+
+
 def remove_particle_samples(final_results_folder, event_id):
+    """Remove the samples and the HBT results computed from them."""
+    shutil.rmtree(hbt_results_folder(final_results_folder, event_id),
+                  ignore_errors=True)
     for suffix in (".bin", ".gz"):
         samples = Path(final_results_folder, f"particle_list_{event_id}{suffix}")
         samples.with_suffix(f"{suffix}.complete").unlink(missing_ok=True)
@@ -442,6 +450,40 @@ def run_transport_event(worker_id, seed):
     return call(["bash", "./run_afterburner.sh", str(worker_id), str(seed)])
 
 
+def hbt_is_ready(folder):
+    return ((folder / STAGE_COMPLETE).is_file()
+            and has_stage_output(folder, (HBT_OUTPUT_PATTERN,)))
+
+
+def average_hbt_results(worker_folders, results):
+    """Average the HBT output over the workers and store it with the event.
+
+    Every column is averaged with equal weight per worker.
+    """
+    names = [sorted(filename.name for filename in folder.glob(HBT_OUTPUT_PATTERN))
+             for folder in worker_folders]
+    if not names[0] or any(other != names[0] for other in names):
+        raise ValueError(f"HBT files are missing or differ between workers: {names}")
+    temporary = results.with_name(f"{results.name}.tmp")
+    shutil.rmtree(temporary, ignore_errors=True)
+    temporary.mkdir()
+    for name in names[0]:
+        tables = [np.loadtxt(folder / name, ndmin=2) for folder in worker_folders]
+        if not tables[0].size or any(table.shape != tables[0].shape
+                                     for table in tables):
+            raise ValueError(f"{name} is empty or its shape differs between workers")
+        with (worker_folders[0] / name).open() as raw_file:
+            header = raw_file.readline()
+        with (temporary / name).open("w") as output:
+            if header.startswith("#"):
+                output.write(header)
+            np.savetxt(output, sum(tables)/len(tables), fmt="%.10e",
+                       delimiter="  ")
+    (temporary / STAGE_COMPLETE).touch()
+    shutil.rmtree(results, ignore_errors=True)
+    shutil.move(temporary, results)
+
+
 def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
                         startTime, checkPointFileName, particle_input):
     """Publish the combined iSS samples after all workers succeed."""
@@ -469,8 +511,10 @@ def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
     # Older campaigns used an empty marker for the legacy UrQMD binary.
     sample_format = "gzip mode 10" if suffix == ".gz" else "binary mode 9"
     marker = f"iSS {sample_format} ({para_dict['afterburner_type']})\n"
+    hbt_results = hbt_results_folder(final_results_folder, event_id)
     if (complete.is_file() and nonempty_file(results)
-            and complete.read_text() == marker):
+            and complete.read_text() == marker
+            and (not para_dict["analyze_HBT"] or hbt_is_ready(hbt_results))):
         print(f"Reusing afterburner results in {results}", flush=True)
         return True, str(results)
     remove_particle_samples(final_results_folder, event_id)
@@ -500,13 +544,16 @@ def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
 
     temporary = results.with_suffix(f"{suffix}.tmp")
     try:
+        if para_dict["analyze_HBT"]:
+            average_hbt_results([filename.parent for filename in worker_files],
+                                hbt_results)
         with temporary.open("wb") as combined:
             for filename in worker_files:
                 with filename.open("rb") as sample:
                     shutil.copyfileobj(sample, combined)
         replace(temporary, results)
         complete.write_text(marker)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         print(f"Could not combine afterburner results: {error}", flush=True)
         return False, str(results)
     finally:
@@ -517,7 +564,7 @@ def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
 
 
 def run_spvn_analysis(particle_file_path, n_threads, final_results_folder,
-                      event_id, particle_input):
+                      event_id, particle_input, analyze_HBT):
     """Run the analysis and publish its directory only on success."""
     results = Path(final_results_folder, f"spvn_results_{event_id}")
     spvn_folder = Path("hadronic_afterburner_toolkit", "results")
@@ -530,6 +577,10 @@ def run_spvn_analysis(particle_file_path, n_threads, final_results_folder,
     if call(["bash", "./run_analysis_spvn.sh"]) != 0:
         return False
     particle_link.unlink(missing_ok=True)
+    if analyze_HBT:
+        for filename in hbt_results_folder(final_results_folder,
+                                           event_id).glob(HBT_OUTPUT_PATTERN):
+            shutil.copyfile(filename, spvn_folder / filename.name)
     if not check_an_event_is_good(spvn_folder):
         return False
     shutil.rmtree(results, ignore_errors=True)
@@ -552,6 +603,9 @@ def analysis_is_ready(final_results_folder, event_id, para_dict):
     event = Path(final_results_folder)
     raw_analysis = event / f"spvn_results_{event_id}"
     if not raw_analysis.is_dir() or not check_an_event_is_good(raw_analysis):
+        return False
+    if (para_dict["analyze_HBT"]
+            and not has_stage_output(raw_analysis, (HBT_OUTPUT_PATTERN,))):
         return False
     # Older packaging moved the photon and spin files into the raw
     # analysis directory before writing the HDF5 file.
@@ -713,6 +767,10 @@ def remove_unwanted_outputs(final_results_folder, event_id, para_dict):
                                "spin_results_{}".format(event_id))
         shutil.rmtree(spinfolder, ignore_errors=True)
 
+    if para_dict["analyze_HBT"]:
+        shutil.rmtree(hbt_results_folder(final_results_folder, event_id),
+                      ignore_errors=True)
+
     if not para_dict["save_transport"]:
         remove_particle_samples(final_results_folder, event_id)
 
@@ -755,6 +813,7 @@ def main(para_dict_):
     num_threads = para_dict_['num_threads']
     n_transport = para_dict_['n_transport']
     read_mode = toolkit_parameter("read_in_mode")
+    para_dict_['analyze_HBT'] = toolkit_parameter("analyze_HBT") == 1
     particle_input = "particle_samples.gz" if read_mode == 10 else "particle_list.bin"
     curr_time = time.asctime()
     print("\U0001F3CE  [{}] Number of threads: {}".format(
@@ -877,7 +936,8 @@ def main(para_dict_):
             continue
 
         if not run_spvn_analysis(particle_file_path, num_threads,
-                                 final_results_folder, event_id, particle_input):
+                                 final_results_folder, event_id, particle_input,
+                                 para_dict_['analyze_HBT']):
             print(f"Analysis failed for event {event_id}", flush=True)
             exitErrorTrigger = True
             continue
