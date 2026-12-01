@@ -97,7 +97,9 @@ applies the MUSIC overrides described above to the staged inputs.
 Both modes declare `+JobDurationCategory = "Medium"` and use `max_idle = 1000`,
 remove jobs with exit code 73, auto-release holds with reason code 13 or
 26 after 1,200 seconds, and hold signal exits or nonzero exits other than
-73. Exit 85 triggers HTCondor's checkpoint transfer. Job logs use the
+73. Exits 71 and 73 return the finished events, if any, in the result file
+([details](2026-12-01-job-generation-and-driver-audit.md#fixes)).
+Exit 85 triggers HTCondor's checkpoint transfer. Job logs use the
 same `.log`, `.output`, and `.error` suffixes in both modes.
 [HTCondor submit-file reference](https://htcondor.readthedocs.io/en/25.0/man-pages/condor_submit.html)
 

@@ -3,7 +3,7 @@
 - **Date** 2026-12-01
 - **Repository revision** `fce2703` (branch `devGPU`)
 - **Scope** `generate_jobs.py`, `generate_singularity_jobs.py`, `utilities/job_generation.py`, the scripts in `codes/`, and the `Cluster_supports/` and collection scripts they generate or launch. Pinned external sources were read for 3dMCGlauber `7ad59b4`, iSS `50c7335`, MUSIC `c95a313`, IP-Glasma `8b3b201`, and the hadronic afterburner toolkit `bd15f02`.
-- **Outcome** Findings 1 to 5, 7, and 8 are fixed in the working tree, as described in [Fixes](#fixes). The others remain open. Finding text and line numbers describe the baseline revision.
+- **Outcome** Findings 1 to 8 are fixed on `devGPU`, as described in [Fixes](#fixes). The others remain open. Finding text and line numbers describe the baseline revision.
 
 "Reproduced" means shown with generated scripts and stub executables. "Code reading" means not executed. No physics executable, container, or scheduler was run.
 
@@ -47,11 +47,17 @@
 
 - **HBT averaging and event identity (2, 3).** After all transport workers succeed, the driver averages their `HBT*` files into `EVENT_RESULTS_<id>/HBT_results_<id>` and then writes the particle completion marker. The analysis copies those files for packaging. Reusing samples requires the event's own complete HBT results, and replacing or deleting samples removes them. Transport reruns if they are missing. Missing files, or names or table shapes that differ between workers, fail the event. The spin worker folder is excluded. The toolkit averaging script is no longer called or staged. The definition is unchanged: every column is a plain mean over workers, so raw counts are per-worker means. The comment header is now kept and reaches the HDF5 `header` attribute. [Driver](../codes/hydro_plus_UrQMD_driver.py)
 
+- **Partly failed container jobs (6).** If a Slurm or local job fails, its launcher saves the finished events to `PARTIAL_RESULTS_<job>.h5` in the event folder, reports the missing ones, and keeps the failure status. Saved hydro and particle outputs of the finished events are copied with them. A retry replaces this file only with at least as many events, and a complete run removes it. `RESULTS_<job>.h5` still means a complete job, so reruns and Roihu campaigns behave as before. `collect_events_singularity.sh` skips partial files unless `--include-partial` is given, as does Roihu's `collect_results.sh`. Collecting one leaves `PARTIAL_COLLECTED`, and the launcher then refuses to run the job again, which would count its events twice. OSG jobs that exit 71 or 73 return `RESULTS_<process>.h5` with the finished events and keep their exit status and hold or removal policy. [Job collector](../utilities/collect_job_results.py) · [Container generator](../generate_singularity_jobs.py) · [OSG wrapper](../Cluster_supports/OSG/generate_submission_script.py)
+
 **Compatibility.** Fixed-seed Glauber and iSS results differ from earlier revisions. IP-Glasma seeds and random (-1) runs outside OSG are unchanged. Existing job folders keep their old scripts, and containers need an image with the updated repository for the seed changes. Distinct seeds across different base seeds or event IDs of the transport stage rely on the hash, as in clock-seeded runs, and are not guaranteed. In-memory transport still maps base seed 0 to 1 when writing iSS parameters, so those two bases share transport seeds. An explicit `urqmd_seed`, `smash_seed`, or `jam_seed` still applies to every worker.
 
 **Regression checks.** Six new tests cover these fixes. They pass on the updated code and fail on the baseline. All 45 tests were run, with only the macOS path failure described below. No physics executable or scheduler was run. [Workflow tests](../tests/test_hydro_workflow.py) · [Generation tests](../tests/test_job_generation.py)
 
 **HBT checks.** Four more tests cover averaging, a retried analysis after a later event, missing HBT results, and inconsistent worker output. All 49 tests were run with only the same macOS failure. On synthetic `31^3`-row tables in the toolkit's normal and raw layouts (four workers, NumPy seed 1), the driver average matched the toolkit script with corrected folder names. The largest relative difference was 9.9e-11 for the normal layout, the rounding level of the `%.10e` output, and 0 for the raw layout. The toolkit executable was not run, so its HBT output was not checked for physics.
+
+**Partial result checks.** A stub launcher finished 2 of 3 events with exit 73. The test covers the saved events and particle files, a truncated event file, a worse retry, opt-in collection, the refusal to rerun, and a later complete run. The OSG wrapper test covers exits 71, 73, and 85. All 50 tests were run with only the same macOS failure. Roihu's script changes were checked for syntax only.
+
+**Partial result limits.** Jobs killed by a time limit, preemption, or a signal do not reach the partial collection. Do not collect with `--include-partial` while such a job is still running. Events on OSG that exit 71 are held, and releasing them reruns the job and replaces its file, so do not merge both versions. Dropping failed events can bias an ensemble if failures correlate with the physics.
 
 ## Baseline checks
 

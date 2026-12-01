@@ -27,7 +27,15 @@ def valid_result(filename, expected):
         return False
 
 
-def event_results(work, expected):
+def count_events(filename):
+    """Number of event groups in an earlier result, 0 if it is unusable."""
+    if not valid_result(filename, None):
+        return 0
+    with h5py.File(filename, "r") as archive:
+        return len(archive)
+
+
+def event_results(work, expected, partial=False):
     plan = work / "event_plan.tsv"
     if plan.is_file():
         for row in plan.read_text().splitlines():
@@ -40,16 +48,36 @@ def event_results(work, expected):
     events = [folder for folder in work.glob("event_*/EVENT_RESULTS_*")
               if folder.is_dir()
               and folder.name[len(EVENT_PREFIX):].isdigit()]
-    if expected is not None and len(events) != expected:
+    if not partial and expected is not None and len(events) != expected:
         raise ValueError(f"Found {len(events)} events in {work}; expected {expected}")
     yield from sorted(events)
 
 
-def collect(work, output, expected):
-    events = list(event_results(work, expected))
+def finished_event(event):
+    """Whether the event folder holds a readable packaged result."""
+    group = f"spvn_results_{event.name[len(EVENT_PREFIX):]}"
+    try:
+        with h5py.File(event / f"{group}.h5", "r") as source:
+            return isinstance(source.get(group), h5py.Group) and len(source[group]) > 0
+    except (OSError, ValueError):
+        return False
+
+
+def collect(work, output, expected, partial=False):
+    """Publish the events of a job, or with partial only the finished ones."""
+    events = list(event_results(work, expected, partial))
+    if partial:
+        planned = len(events) if expected is None else max(expected, len(events))
+        missing = [event.name[len(EVENT_PREFIX):] for event in events
+                   if not finished_event(event)]
+        events = [event for event in events if finished_event(event)]
     if not events:
         raise ValueError(f"No completed events found in {work}")
-    if expected is not None and len(events) != expected:
+    if partial and count_events(output) > len(events):
+        print(f"Keeping {output}, which has more than the {len(events)} events "
+              f"finished in {work}")
+        return
+    if not partial and expected is not None and len(events) != expected:
         raise ValueError(f"Found {len(events)} planned events in {work}; expected {expected}")
     with TemporaryDirectory(prefix=".collect-", dir=output.parent) as temporary:
         temporary = Path(temporary)
@@ -68,6 +96,8 @@ def collect(work, output, expected):
         # Preserve the layout used by the campaign collector for optional
         # hydro and particle outputs, including when work is on node-local disk.
         diagnostics = output.parent / "temp" / work.name
+        # Drop the outputs of an earlier partial collection.
+        shutil.rmtree(diagnostics, ignore_errors=True)
         for event in events:
             event_id = event.name[len(EVENT_PREFIX):]
             hydro = event / f"hydro_results_{event_id}"
@@ -81,6 +111,9 @@ def collect(work, output, expected):
                     target.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(particles, target)
         os.replace(combined, output)
+    if partial:
+        print(f"Collected {len(events)} of {planned} events in {output}"
+              + (f"; missing: {', '.join(missing)}" if missing else ""))
 
 
 def main():
@@ -88,13 +121,15 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--work", type=Path)
     parser.add_argument("--expected", type=int)
+    parser.add_argument("--partial", action="store_true",
+                        help="publish the finished events of a failed job")
     args = parser.parse_args()
     if args.work is None:
         if not valid_result(args.output, args.expected):
             parser.exit(1)
         return
     try:
-        collect(args.work, args.output, args.expected)
+        collect(args.work, args.output, args.expected, args.partial)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Could not collect job results: {error}\n")
 

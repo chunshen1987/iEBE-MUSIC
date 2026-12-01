@@ -47,7 +47,7 @@ Generate the jobs in the scratch area of the project:
     sbatch RUN_NAME/submit_jobArr.script
     squeue --me
 
-The output of each job is in `RUN_NAME/job_<array id>_<task>.out` and `.err`. A finished job leaves `RESULTS_<task>.h5` in its event folder.
+The output of each job is in `RUN_NAME/job_<array id>_<task>.out` and `.err`. A finished job leaves `RESULTS_<task>.h5` in its event folder. A job in which some events failed leaves its finished events in `PARTIAL_RESULTS_<task>.h5`.
 
 To rerun failed jobs, resubmit only their tasks; a job whose folder already has its results does nothing:
 
@@ -63,6 +63,8 @@ The login nodes have no Python with h5py, so the results are collected in the co
 This adds the results of the finished jobs to `RESULTS/RUN_NAME/RUN_NAME.h5`, copies the parameter files next to it, and prints the number of events in the file.
 
 Collect when all jobs are done, and rerun failed jobs (section 3) before. The collection moves the results of each job from its event folder into this file: a job resubmitted after its results were collected runs again, and collecting again adds only the jobs that have finished since. A failed collection (e.g. a damaged file or a full disk) deletes nothing: the results stay in `RESULTS/RUN_NAME/SPVN_RESULTS`, and collecting again retries.
+
+Partial results are skipped. If a job keeps failing, add them with `./collect_results.sh --include-partial <image> RUN_NAME`. Do this only when no job is running: a job collected this way is marked with `PARTIAL_COLLECTED` in its event folder and does not run again.
 
 ## 5. Campaigns: many design points with HyperQueue
 
@@ -160,7 +162,7 @@ If tasks end without results, the job's `.out` names the design point, says how 
 
 A design point is collected only when all its event folders have results. To collect one by hand, e.g. when an event folder keeps failing, run in the campaign folder:
 
-    ./collect_results.sh <image> <design point>
+    ./collect_results.sh [--include-partial] <image> <design point>
 
 A design point collected this way counts as finished: its job no longer runs its remaining event folders.
 

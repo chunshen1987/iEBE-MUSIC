@@ -353,8 +353,12 @@ def generate_event_folders(staging, destination, cluster, job,
         arguments.append(quote(bayes_file.name))
     output = f"RESULTS_{job}.h5"
     expected = "" if expected_events is None else f" --expected {expected_events}"
-    collect = f"{runtime} python3 ./collect_job_results.py {output}{expected}"
+    partial = f"PARTIAL_{output}"
+    collect = f"{runtime} python3 ./collect_job_results.py"
 
+    cleanup = ""
+    if node_local and not keep_work:
+        cleanup = '        rm -rf -- "$work"\n'
     with (event_folder / "submit_job.script").open("w") as script:
         write_script_header(cluster, script, n_threads, job, walltime,
                             str(launch_folder), account, gpu)
@@ -362,16 +366,29 @@ def generate_event_folders(staging, destination, cluster, job,
         if cluster != "wsugrid":
             script.write('cd -- "$(dirname -- "$0")"\n')
         script.write(f"""
-if [ -s {output} ] && {collect}; then
+if [ -e PARTIAL_COLLECTED ]; then
+    echo "The finished events of this job were already collected."
+    echo "Remove PARTIAL_COLLECTED to run it again."
+    exit 0
+fi
+if [ -s {output} ] && {collect} {output}{expected}; then
     exit 0
 fi
 work={work_path}
-{launch} {" ".join(arguments)}
-{collect} --work "$work"
+status=0
+{launch} {" ".join(arguments)} || status=$?
+if [ "$status" -eq 0 ]; then
+    if {collect} {output}{expected} --work "$work"; then
+        rm -f {partial}
+{cleanup}        exit 0
+    fi
+    status=1
+fi
+# Some events failed. Save the finished ones outside the work folder, which
+# may be on node-local storage; running the job again resumes or replaces it.
+{collect} {partial}{expected} --work "$work" --partial || true
+exit "$status"
 """)
-        if node_local and not keep_work:
-            # reached only after the results were published (set -e)
-            script.write('rm -rf -- "$work"\n')
 
     for filename in (launcher, parameter_file, collector):
         shutil.copy2(filename, event_folder)
@@ -591,10 +608,10 @@ def main():
     for filename in inputs:
         if not filename.is_file():
             parser.error(f"Input file not found: {filename}")
-    reserved = {"submit_job.script"}
+    reserved = {"submit_job.script", "PARTIAL_COLLECTED"}
     for filename in inputs:
         if (filename.name in reserved
-                or (filename.name.startswith("RESULTS_")
+                or (filename.name.startswith(("RESULTS_", "PARTIAL_RESULTS_"))
                     and filename.suffix == ".h5")):
             parser.error(f"Conflicting job input name: {filename.name}")
         reserved.add(filename.name)

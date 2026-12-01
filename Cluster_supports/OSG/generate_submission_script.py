@@ -163,8 +163,12 @@ if (cd playground/event_0 && bash submit_job.script); then
     script.write(
         f'    exec python3 collect_job_results.py RESULTS.h5 --work playground{expected_arg}\n'
     )
-    script.write("""else
+    script.write(f"""else
     status=$?
+    if [ "$status" -eq 71 ] || [ "$status" -eq 73 ]; then
+        # Some events failed. Return the finished ones with the failed status.
+        python3 collect_job_results.py RESULTS.h5 --work playground{expected_arg} --partial || true
+    fi
     if [ "$status" -eq 85 ]; then
         mkdir -p checkpoint
         for artifact in playground/event_0/EVENT_RESULTS_*; do

@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 
-usage="$0 fromFolder toFolder"
+# --include-partial also collects the finished events of jobs in which other
+# events failed. Use it when these jobs are done and will not be run again:
+# they are marked with PARTIAL_COLLECTED and then skip the simulation.
+usage="$0 fromFolder toFolder [--include-partial]"
 
 fromFolder=$1
 toFolder=$2
+includePartial=$3
+if [ -n "$includePartial" ] && [ "$includePartial" != "--include-partial" ]; then
+    echo $usage
+    exit 1
+fi
 
 if [ -z "$fromFolder" ]
 then
@@ -40,7 +48,21 @@ for ijob in `ls --color=none $fromFolder | grep "event_" `;
 do
     eventsPath=${fromFolder}/${ijob}
     evId=`echo $ijob | cut -f 2 -d _`
-    if [ ! -f ${eventsPath}/RESULTS_${evId}.h5 ]; then
+    resultFile=${eventsPath}/RESULTS_${evId}.h5
+    partialFile=${eventsPath}/PARTIAL_RESULTS_${evId}.h5
+    if [ ! -f ${resultFile} ] && [ -f ${partialFile} ]; then
+        if [ -z "$includePartial" ]; then
+            echo "${ijob}: some events failed; skipped (see --include-partial)"
+            continue
+        fi
+        # mark first, so that an interruption cannot count its events twice
+        touch ${eventsPath}/PARTIAL_COLLECTED || exit 1
+        resultFile=${partialFile}
+    elif [ ! -f ${resultFile} ]; then
+        if [ ! -x ${eventsPath}/collect_events.sh ]; then
+            # no results: not finished, or collected before
+            continue
+        fi
         simFolder=`ls --color=none ${eventsPath} | grep "playground"`
         if [ -z "${simFolder}" ]; then
             # no results: not finished, or collected before
@@ -52,7 +74,11 @@ do
         mv temp/${simFolder}/${simFolder}.h5 RESULTS_${evId}.h5
         )
     fi
-    mv ${eventsPath}/RESULTS_${evId}.h5 $target_spvn_folder
+    if [ ! -f ${resultFile} ]; then
+        echo "${ijob}: no results"
+        continue
+    fi
+    mv ${resultFile} $target_spvn_folder || exit 1
     mv ${eventsPath}/temp/playground*/HYDRO_RESULTS/${hydro_folder_name}* $target_hydro_folder 2>/dev/null
     mv ${eventsPath}/temp/playground*/URQMD_RESULTS/${UrQMD_file_name}* $target_urqmd_folder 2>/dev/null
 done

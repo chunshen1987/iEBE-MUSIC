@@ -482,25 +482,113 @@ if not Path("partial").exists():
             self.assertTrue((self.work / "event_0/RESULTS_0.h5").is_file())
             self.assertEqual(paths[-1].is_dir(), keep)
 
-    def test_native_collection_keeps_results_until_they_are_combined(self):
-        utilities = ROOT / "utilities"
-        for name in ("collect_events.sh", "combine_multiple_hdf5.py"):
-            shutil.copy2(utilities / name, self.directory)
-        for name, body in (
-                # GNU ls option on systems without it
-                ("ls", '[ "$1" = --color=none ] && shift\nexec /bin/ls "$@"'),
-                ("h5copy", "exit 1")):
-            self.write(self.bin / name, f"#!/bin/bash\n{body}\n")
+    def collection_tools(self, *scripts):
+        for name in (*scripts, "combine_multiple_hdf5.py"):
+            shutil.copy2(ROOT / "utilities" / name, self.directory)
+        # Stand-ins for h5copy and for the GNU ls option.
+        for name, content in (
+                ("ls", "#!/bin/bash\n"
+                 '[ "$1" = --color=none ] && shift\nexec /bin/ls "$@"\n'),
+                ("h5copy", "#!" + sys.executable + "\n"
+                 "import sys, h5py\n"
+                 "o = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n"
+                 "with h5py.File(o['-i']) as i, h5py.File(o['-o'], 'a') as f:\n"
+                 "    i.copy(o['-s'], f, o['-d'])\n")):
+            self.write(self.bin / name, content)
             (self.bin / name).chmod(0o700)
-        # The combiner calls h5copy, which the test environment may not have.
-        copy = ("#!" + sys.executable + "\n"
-                "import sys, h5py\n"
-                "o = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n"
-                "with h5py.File(o['-i']) as i, h5py.File(o['-o'], 'a') as f:\n"
-                "    i.copy(o['-s'], f, o['-d'])\n")
         self.environment["PATH"] = (str(self.bin) + os.pathsep
                                     + str(Path(sys.executable).parent)
                                     + os.pathsep + self.environment["PATH"])
+
+    def test_finished_events_of_a_failed_job_are_saved_and_collected(self):
+        launcher = self.directory / "run fixture.py"
+        launcher.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+import h5py
+Path("launched").touch()
+work = Path(sys.argv[1])
+good = set(Path("good").read_text().split())
+for event in range(3):
+    folder = work / "event_0" / f"EVENT_RESULTS_{event}"
+    folder.mkdir(parents=True, exist_ok=True)
+    group = f"spvn_results_{event}"
+    filename = folder / f"{group}.h5"
+    (folder / f"particle_list_{event}.bin").write_bytes(b"particles")
+    filename.unlink(missing_ok=True)
+    if str(event) in good:
+        with h5py.File(filename, "w") as archive:
+            archive.create_group(group).create_dataset("value", data=event)
+    elif event == 2:
+        filename.write_text("truncated")
+(work / "event_plan.tsv").write_text("0\\t0\\t3\\tself\\n")
+sys.exit(0 if len(good) == 3 else 73)
+""")
+        self.assert_exit(self.generate("-n", "2", "-n_hydro", "3", "-exe",
+                                       launcher, container=True), 0)
+        self.collection_tools("collect_events_singularity.sh")
+        jobs = [self.work / f"event_{job}" for job in range(2)]
+        # job 1 covers events 3 to 5; only its launcher status matters here
+        (jobs[1] / "good").write_text("")
+        self.assert_exit(self.run_command(["bash", jobs[1] / "submit_job.script"]), 73)
+        self.assertFalse((jobs[1] / "PARTIAL_RESULTS_1.h5").exists())
+
+        job = jobs[0]
+        command = ["bash", job / "submit_job.script"]
+        partial, result = job / "PARTIAL_RESULTS_0.h5", job / "RESULTS_0.h5"
+
+        def run(good, status):
+            (job / "good").write_text(good)
+            completed = self.run_command(command)
+            self.assert_exit(completed, status)
+            return completed.stdout
+
+        def groups(filename):
+            with h5py.File(filename) as archive:
+                return sorted(archive)
+
+        self.assertIn("Collected 2 of 3 events", run("0 1", 73))
+        self.assertFalse(result.exists())
+        self.assertEqual(groups(partial), ["spvn_results_0", "spvn_results_1"])
+        particles, = job.glob("temp/*/URQMD_RESULTS")
+        self.assertEqual({f.name for f in particles.iterdir()},
+                         {"particle_list_0.bin", "particle_list_1.bin"})
+        # A retry with fewer finished events keeps the earlier set.
+        self.assertIn("Keeping", run("1", 73))
+        self.assertEqual(groups(partial), ["spvn_results_0", "spvn_results_1"])
+
+        collect = ["bash", "./collect_events_singularity.sh", self.work.name, "out"]
+        # The collector does not quote its folders.
+        renamed = self.directory / "run"
+        self.work.rename(renamed)
+        self.work = renamed
+        collect[2] = "run"
+        job = renamed / "event_0"
+        partial, result = job / "PARTIAL_RESULTS_0.h5", job / "RESULTS_0.h5"
+        command = ["bash", job / "submit_job.script"]
+        self.assertIn("some events failed", self.run_command(collect).stdout)
+        self.assertTrue(partial.is_file())
+        completed = renamed.with_name("complete")
+        shutil.copytree(renamed, completed)
+        self.assert_exit(self.run_command(collect + ["--include-partial"]), 0)
+        self.assertEqual(groups(self.directory / "out/run/run.h5"),
+                         ["spvn_results_0", "spvn_results_1"])
+        self.assertEqual(len(list((self.directory / "out/run/URQMD_RESULTS").iterdir())), 2)
+        # Events that were collected must not be simulated again.
+        (job / "launched").unlink()
+        self.assertIn("already collected", run("0 1 2", 0))
+        self.assertFalse((job / "launched").exists())
+
+        job = completed / "event_0"
+        command = ["bash", job / "submit_job.script"]
+        run("0 1 2", 0)
+        self.assertEqual(len(groups(job / "RESULTS_0.h5")), 3)
+        self.assertFalse((job / "PARTIAL_RESULTS_0.h5").exists())
+
+    def test_native_collection_keeps_results_until_they_are_combined(self):
+        self.collection_tools("collect_events.sh")
+        copy = (self.bin / "h5copy").read_text()
+        self.write(self.bin / "h5copy", "#!/bin/bash\nexit 1\n")
         run = self.directory / "run"
         (run / "model_parameters").mkdir(parents=True)
         (run / "parameters_dict_test.py").touch()
@@ -695,12 +783,21 @@ if not Path("partial").exists():
                                 capture_output=True,
                                 text=True)
         self.assert_exit(result, 73)
+        self.assertFalse((self.work / "RESULTS.h5").exists())
         for event in (7, 8):
             destination = (native if event == 7 else self.work) / f"EVENT_RESULTS_{event}"
             destination.mkdir()
             group = f"spvn_results_{event}"
             with h5py.File(destination / f"{group}.h5", "w") as archive:
                 archive.create_group(group).create_dataset("value", data=event)
+        for status in (71, 73):
+            (self.work / "RESULTS.h5").unlink(missing_ok=True)
+            self.write(native / "submit_job.script", f"exit {status}\n")
+            result = subprocess.run(command, cwd=self.work, capture_output=True, text=True)
+            self.assert_exit(result, status)
+            with h5py.File(self.work / "RESULTS.h5") as archive:
+                self.assertEqual(set(archive), {"spvn_results_7"})
+        (self.work / "RESULTS.h5").unlink()
         self.write(native / "submit_job.script",
                    "touch EVENT_RESULTS_8.tar.gz\nexit 85\n")
         result = subprocess.run(command, cwd=self.work, capture_output=True, text=True)
