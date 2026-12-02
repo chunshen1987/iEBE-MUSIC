@@ -2,7 +2,10 @@
 """This is a drive script to run hydro + hadronic cascade simulation"""
 
 from concurrent.futures import ThreadPoolExecutor
-from subprocess import call
+import subprocess
+import os
+import signal
+import threading
 from os import path, remove, makedirs, replace
 import tarfile
 from tempfile import TemporaryDirectory
@@ -43,6 +46,65 @@ SEED_RANGE = 1 << 30
 SEED_STRIDE = 0x9E3779B1
 
 
+# With --pipeline_hydro, a producer thread runs the initial state, KoMPoST and
+# MUSIC of the next event while the main thread samples and analyzes the
+# current one. The producer starts its commands in their own process groups so
+# that a checkpoint, an error or SIGTERM can stop them with their children
+# (bash -> MUSIChydro) instead of waiting for them.
+_producer = threading.local()
+_producer_processes = set()
+# Reentrant: the SIGTERM handler can interrupt the main thread holding it.
+_producer_lock = threading.RLock()
+_stop_producer = threading.Event()
+
+
+def call(command, cwd=None):
+    """Run a command and return its exit status."""
+    if not getattr(_producer, "active", False):
+        return subprocess.call(command, cwd=cwd)
+    with _producer_lock:
+        if _stop_producer.is_set():
+            return 1
+        process = subprocess.Popen(command, cwd=cwd, start_new_session=True)
+        _producer_processes.add(process)
+    try:
+        return process.wait()
+    finally:
+        with _producer_lock:
+            _producer_processes.discard(process)
+
+
+def terminate_producer_commands():
+    """Stop the running look-ahead commands and refuse new ones.
+
+    The stages publish their results by renaming them into the event folder,
+    so a stopped stage leaves no partial result behind.
+    """
+    with _producer_lock:
+        _stop_producer.set()
+        for process in _producer_processes:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
+def stop_producer(pool):
+    """Stop the look-ahead stages and wait for the producer thread."""
+    terminate_producer_commands()
+    pool.shutdown(wait=True, cancel_futures=True)
+
+
+def exit_on_signal(signum, frame):
+    """Stop the look-ahead commands, then exit through the usual cleanup.
+
+    The main thread may be waiting for the transport workers, and unwinding
+    waits for them; the look-ahead hydro is stopped before that.
+    """
+    terminate_producer_commands()
+    sys.exit(128 + signum)
+
+
 def nonempty_file(filename):
     return path.isfile(filename) and path.getsize(filename) > 0
 
@@ -60,7 +122,7 @@ def print_usage():
           + "save_ipglasma_flag save_kompost_flag save_hydro_flag "
           + "save_transport_flag seed_add compute_polarization_flag "
           + "compute_photons_flag enableCheckPoint afterburner_type "
-          + "[kompost_output_tag]")
+          + "[kompost_output_tag] [--pipeline_hydro]")
 
 
 def fecth_an_3DMCGlauber_smooth_event(database_path, iev):
@@ -217,11 +279,25 @@ def stage_local_glauber_event(database, initial_type, event_id, seed_add,
 
     music_input = "strings.dat" if dynamical else "participants_event.dat"
     shutil.copyfile(initial_file, Path("MUSIC", "initial", music_input))
+    return True, str(initial_file)
+
+
+def stage_toolkit_rapidity_shift(para_dict, final_results_folder):
+    """Stage the event's rapidity shift for the transport and analysis stages.
+
+    This used to happen with the initial state. With a look-ahead hydro the
+    next event's initial state is generated while this event is analyzed.
+    """
+    initial_type = para_dict["initial_type"]
+    if not (initial_type == "3DMCGlauber_participants" or
+            (initial_type == "3DMCGlauber_dynamical"
+             and para_dict["initial_condition"] in ("self", "fixCentrality"))):
+        return
     toolkit_shift = Path("hadronic_afterburner_toolkit", "rapidity_shift.dat")
     toolkit_shift.unlink(missing_ok=True)
-    if dynamical and nonempty_file(shift_file):
+    shift_file = Path(final_results_folder, "rapidity_shift.dat")
+    if initial_type == "3DMCGlauber_dynamical" and nonempty_file(shift_file):
         shutil.copyfile(shift_file, toolkit_shift)
-    return True, str(initial_file)
 
 
 def get_initial_condition(database, initial_type, event_id, seed_add,
@@ -297,7 +373,7 @@ def get_kompost_start_time():
 
 def run_ipglasma(event_id):
     """Run IPGlasma and report the shell status."""
-    print("\U0001F3B6  Run IPGlasma ... ", flush=True)
+    print(f"\U0001F3B6  Event {event_id}: run IPGlasma ... ", flush=True)
     return call(["bash", "./run_ipglasma.sh", str(event_id)]) == 0
 
 
@@ -341,7 +417,7 @@ def run_hydro_event(final_results_folder, event_id):
     shutil.rmtree(results_folder, ignore_errors=True)
     local_results = "MUSIC/hydro_results"
     shutil.rmtree(local_results, ignore_errors=True)
-    print(f"[{time.asctime()}] Playing MUSIC ...", flush=True)
+    print(f"[{time.asctime()}] Event {event_id}: playing MUSIC ...", flush=True)
     status = call(["bash", "./run_hydro.sh"])
     success = hydro_finished(local_results, status)
     if success:
@@ -365,7 +441,7 @@ def run_kompost(final_results_folder, event_id, output_tag):
     local_results = Path("kompost", "kompost_results")
     shutil.rmtree(local_results, ignore_errors=True)
     Path("kompost", filename).unlink(missing_ok=True)
-    print(f"[{time.asctime()}] Run KoMPoST ...", flush=True)
+    print(f"[{time.asctime()}] Event {event_id}: run KoMPoST ...", flush=True)
     if (call(["bash", "./run_kompost.sh"]) != 0
             or not nonempty_file(local_results / filename)):
         return None
@@ -402,7 +478,7 @@ def run_photon(final_results_folder, event_id, hydro_folder_name):
     local_results.mkdir()
     stage_input_link(evolution, local_results / evolution.name)
     shutil.copyfile(hydro / "music_input", local_results / "music_input")
-    print(f"[{time.asctime()}] Run photon ...", flush=True)
+    print(f"[{time.asctime()}] Event {event_id}: run photon ...", flush=True)
     if (call(["bash", "./run_photon.sh"]) != 0
             or not has_stage_output(local_results, (PHOTON_OUTPUT_PATTERN,))):
         return False
@@ -500,7 +576,8 @@ def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
             shutil.rmtree(spin_results, ignore_errors=True)
             local_spin = Path(f"Trasport_ev_{n_transport}", "iSS", "results")
             shutil.rmtree(local_spin, ignore_errors=True)
-            print(f"[{time.asctime()}] Running spin calculations ...", flush=True)
+            print(f"[{time.asctime()}] Event {event_id}: running spin "
+                  "calculations ...", flush=True)
             if (call(["bash", "./run_spinPol.sh", str(n_transport)]) != 0
                     or not has_stage_output(local_spin, SPIN_OUTPUT_PATTERNS)):
                 return False, str(results)
@@ -523,8 +600,10 @@ def run_transport_shell(n_transport, final_results_folder, event_id, para_dict,
         return True, str(results)
     remove_particle_samples(final_results_folder, event_id)
 
-    print(f"[{time.asctime()}] Running iSS with {para_dict['afterburner_type']} ...",
-          flush=True)
+    print(
+        f"[{time.asctime()}] Event {event_id}: running iSS with "
+        f"{para_dict['afterburner_type']} ...",
+        flush=True)
     worker_files = [
         Path(f"Trasport_ev_{iev}", "transport_results", particle_input)
         for iev in range(n_transport)
@@ -577,7 +656,10 @@ def run_spvn_analysis(particle_file_path, n_threads, final_results_folder,
     particle_link = spvn_folder / particle_input
     stage_input_link(particle_file_path, particle_link)
 
-    print(f"\U0001F3CD  [{time.asctime()}] Running spvn analysis ...", flush=True)
+    print(
+        f"\U0001F3CD  [{time.asctime()}] Event {event_id}: running spvn "
+        "analysis ...",
+        flush=True)
     if call(["bash", "./run_analysis_spvn.sh"]) != 0:
         return False
     particle_link.unlink(missing_ok=True)
@@ -832,161 +914,210 @@ def restore_checkpoint(filename, final_results_folder, event_id):
     remove(filename)
 
 
-def main(para_dict_):
-    """This is the main function"""
-    startTime = time.time()
+def prepare_event(para_dict_, event_id):
+    """Run the stages that share MUSIC and the initial-state folders.
+
+    These are the checkpoint restore, the initial state, KoMPoST and MUSIC.
+    Everything they publish goes to EVENT_RESULTS_<event_id> by rename.
+    Return the state that finish_event needs.
+    """
     initial_condition = para_dict_['initial_condition']
     initial_type = para_dict_['initial_type']
-    num_threads = para_dict_['num_threads']
-    n_transport = para_dict_['n_transport']
-    read_mode = toolkit_parameter("read_in_mode")
-    para_dict_['analyze_HBT'] = toolkit_parameter("analyze_HBT") == 1
-    particle_input = "particle_samples.gz" if read_mode == 10 else "particle_list.bin"
-    curr_time = time.asctime()
-    print("\U0001F3CE  [{}] Number of threads: {}".format(
-        curr_time, num_threads),
-          flush=True)
+    final_results_folder = f"EVENT_RESULTS_{event_id}"
+    state = {"event_id": event_id, "folder": final_results_folder}
 
-    idx0 = para_dict_['hydro_id0']
-    nev = para_dict_['n_hydro']
-    exitErrorTrigger = False
-    exitErrorTriggerInitial = False
-    for iev in range(nev):
-        curr_time = time.asctime()
+    # Restore the OSG checkpoint before checking the event outputs.
+    restore_checkpoint(f"{final_results_folder}.tar.gz", final_results_folder,
+                       event_id)
+    makedirs(final_results_folder, exist_ok=True)
+    results_name = f"spvn_results_{event_id}"
+    results_file = path.join(final_results_folder, f"{results_name}.h5")
+    if packaged_event_is_good(results_file, results_name):
+        return {**state, "status": "packaged"}
+    Path(results_file).unlink(missing_ok=True)
+    if analysis_is_ready(final_results_folder, event_id, para_dict_):
+        return {**state, "status": "analysis_ready"}
 
-        event_id = str(iev + idx0)
-        final_results_folder = "EVENT_RESULTS_{}".format(event_id)
-
-        # Restore the OSG checkpoint before checking the event outputs.
-        CHECKPOINT_FILENAME = f"{final_results_folder}.tar.gz"
-        restore_checkpoint(CHECKPOINT_FILENAME, final_results_folder, event_id)
-
-        makedirs(final_results_folder, exist_ok=True)
-        results_name = f"spvn_results_{event_id}"
-        results_file = path.join(final_results_folder, f"{results_name}.h5")
-        spvnfolder = path.join(final_results_folder, results_name)
-        if packaged_event_is_good(results_file, results_name):
-            print(f"Event {event_id} already packaged", flush=True)
-            if path.isdir(spvnfolder):
-                remove_unwanted_outputs(final_results_folder, event_id,
-                                        para_dict_)
-                shutil.rmtree(spvnfolder)
-            continue
-        Path(results_file).unlink(missing_ok=True)
-        if analysis_is_ready(final_results_folder, event_id, para_dict_):
-            if zip_results_into_hdf5(final_results_folder, event_id, para_dict_):
-                remove_unwanted_outputs(final_results_folder, event_id, para_dict_)
-            else:
-                exitErrorTrigger = True
-            continue
-
-        print(f"[{curr_time}] Getting initial conditions ...", flush=True)
-        try:
-            init_status, ifile = get_initial_condition(
-                initial_condition, initial_type, idx0 + iev,
-                para_dict_['seed_add'], final_results_folder)
-            if init_status and initial_type == "3DMCGlauber_consttau":
-                filename = path.basename(ifile)
-                shutil.copyfile(ifile, "MUSIC/initial/initial_TA.dat")
-                shutil.copyfile(
-                    path.join(initial_condition, re.sub("TA", "TB", filename)),
-                    "MUSIC/initial/initial_TB.dat")
-        except (OSError, ValueError, KeyError, AttributeError) as error:
-            print(f"Initial condition for event {event_id} failed: {error}",
-                  flush=True)
-            init_status = False
-        if not init_status:
-            print(f"Initial condition for event {event_id} unavailable",
-                  flush=True)
-            exitErrorTriggerInitial = True
-            continue
-
-        if initial_type == "IPGlasma+KoMPoST":
-            kompost_output = run_kompost(final_results_folder, event_id,
-                                         para_dict_['kompost_filename'])
-            if kompost_output is None:
-                print(f"KoMPoST failed for event {event_id}", flush=True)
-                exitErrorTrigger = True
-                continue
-            stage_input_link(kompost_output, "MUSIC/initial/epsilon-u-Hydro.dat")
-
-        # first run hydro
-        hydro_success, hydro_folder_name = run_hydro_event(
-            final_results_folder, event_id)
-
-        if not hydro_success:
-            # if hydro didn't finish properly, just skip this event
-            print("\U000026D4  {} did not finish properly, skipped.".format(
-                hydro_folder_name),
-                  flush=True)
-            exitErrorTrigger = True
-            continue
-
-        if (initial_type == "3DMCGlauber_dynamical"
-                and initial_condition in ("self", "fixCentrality")):
-            # Retain the initial strings alongside saved hydrodynamic results.
+    print(
+        f"[{time.asctime()}] Event {event_id}: getting initial conditions ...",
+        flush=True)
+    try:
+        init_status, ifile = get_initial_condition(initial_condition,
+                                                   initial_type, int(event_id),
+                                                   para_dict_['seed_add'],
+                                                   final_results_folder)
+        if init_status and initial_type == "3DMCGlauber_consttau":
+            filename = path.basename(ifile)
+            shutil.copyfile(ifile, "MUSIC/initial/initial_TA.dat")
             shutil.copyfile(
-                ifile, path.join(final_results_folder, hydro_folder_name,
-                                 f"strings_{event_id}.dat"))
+                path.join(initial_condition, re.sub("TA", "TB", filename)),
+                "MUSIC/initial/initial_TB.dat")
+    except (OSError, ValueError, KeyError, AttributeError) as error:
+        print(f"Initial condition for event {event_id} failed: {error}",
+              flush=True)
+        init_status = False
+    if not init_status:
+        print(f"Initial condition for event {event_id} unavailable", flush=True)
+        return {**state, "status": "initial_failed"}
 
+    if initial_type == "IPGlasma+KoMPoST":
+        kompost_output = run_kompost(final_results_folder, event_id,
+                                     para_dict_['kompost_filename'])
+        if kompost_output is None:
+            print(f"KoMPoST failed for event {event_id}", flush=True)
+            return {**state, "status": "failed"}
+        stage_input_link(kompost_output, "MUSIC/initial/epsilon-u-Hydro.dat")
+
+    hydro_success, hydro_folder_name = run_hydro_event(final_results_folder,
+                                                       event_id)
+    if not hydro_success:
+        print("\U000026D4  {} did not finish properly, skipped.".format(
+            hydro_folder_name),
+              flush=True)
+        return {**state, "status": "failed"}
+
+    if (initial_type == "3DMCGlauber_dynamical"
+            and initial_condition in ("self", "fixCentrality")):
+        # Retain the initial strings alongside saved hydrodynamic results.
+        shutil.copyfile(
+            ifile,
+            path.join(final_results_folder, hydro_folder_name,
+                      f"strings_{event_id}.dat"))
+    return {**state, "status": "hydro_ready", "hydro": hydro_folder_name}
+
+
+def finish_event(para_dict_, state, startTime):
+    """Run photons, iSS with the afterburner, the analysis and packaging.
+
+    Return "ok", "initial_failed" or "failed".
+    """
+    status = state["status"]
+    event_id = state["event_id"]
+    final_results_folder = state["folder"]
+    CHECKPOINT_FILENAME = f"{final_results_folder}.tar.gz"
+    if status in ("initial_failed", "failed"):
+        return status
+    if status == "packaged":
+        print(f"Event {event_id} already packaged", flush=True)
+        spvnfolder = path.join(final_results_folder, f"spvn_results_{event_id}")
+        if path.isdir(spvnfolder):
+            remove_unwanted_outputs(final_results_folder, event_id, para_dict_)
+            shutil.rmtree(spvnfolder)
+        return "ok"
+    if status == "analysis_ready":
+        if zip_results_into_hdf5(final_results_folder, event_id, para_dict_):
+            remove_unwanted_outputs(final_results_folder, event_id, para_dict_)
+            return "ok"
+        return "failed"
+
+    hydro_folder_name = state["hydro"]
+    if para_dict_["check_point_flag"]:
+        checkPoint(startTime, CHECKPOINT_FILENAME, final_results_folder)
+
+    if para_dict_['compute_photons']:
+        if not run_photon(final_results_folder, event_id, hydro_folder_name):
+            print(f"Photon calculation failed for event {event_id}", flush=True)
+            return "failed"
         if para_dict_["check_point_flag"]:
             checkPoint(startTime, CHECKPOINT_FILENAME, final_results_folder)
 
-        if para_dict_['compute_photons']:
-            if not run_photon(final_results_folder, event_id, hydro_folder_name):
-                print(f"Photon calculation failed for event {event_id}",
-                      flush=True)
-                exitErrorTrigger = True
-                continue
-            if para_dict_["check_point_flag"]:
-                checkPoint(startTime, CHECKPOINT_FILENAME, final_results_folder)
+    stage_toolkit_rapidity_shift(para_dict_, final_results_folder)
+    n_transport = para_dict_['n_transport']
+    n_transport_folders = n_transport
+    if para_dict_["compute_polarization"]:
+        n_transport_folders += 1
+    if not prepare_surface_files_for_transport(
+            final_results_folder, hydro_folder_name, n_transport_folders):
+        return "failed"
 
-        n_transport_folders = n_transport
-        if para_dict_["compute_polarization"]:
-            n_transport_folders += 1
-        # if hydro finishes properly, we continue to do hadronic transport
-        status_success = prepare_surface_files_for_transport(
-            final_results_folder, hydro_folder_name, n_transport_folders)
-        if not status_success:
-            exitErrorTrigger = True
-            continue
+    transport_success, particle_file_path = run_transport_shell(
+        n_transport, final_results_folder, event_id, para_dict_, startTime,
+        CHECKPOINT_FILENAME, para_dict_['particle_input'])
+    if not transport_success:
+        print("\U000026D4  {} did not finish properly, skipped.".format(
+            particle_file_path),
+              flush=True)
+        return "failed"
 
-        # Each worker runs iSS sampling and the configured afterburner.
-        transport_success, particle_file_path = run_transport_shell(
-            n_transport, final_results_folder, event_id, para_dict_, startTime,
-            CHECKPOINT_FILENAME, particle_input)
-        if not transport_success:
-            print("\U000026D4  {} did not finish properly, skipped.".format(
-                particle_file_path),
-                  flush=True)
-            exitErrorTrigger = True
-            continue
+    if not run_spvn_analysis(
+            particle_file_path, para_dict_['num_threads'], final_results_folder,
+            event_id, para_dict_['particle_input'], para_dict_['analyze_HBT']):
+        print(f"Analysis failed for event {event_id}", flush=True)
+        return "failed"
 
-        if not run_spvn_analysis(particle_file_path, num_threads,
-                                 final_results_folder, event_id, particle_input,
-                                 para_dict_['analyze_HBT']):
-            print(f"Analysis failed for event {event_id}", flush=True)
-            exitErrorTrigger = True
-            continue
+    if not zip_results_into_hdf5(final_results_folder, event_id, para_dict_):
+        return "failed"
+    remove_unwanted_outputs(final_results_folder, event_id, para_dict_)
+    return "ok"
 
-        # zip results into a hdf5 database
-        status = zip_results_into_hdf5(final_results_folder, event_id,
-                                       para_dict_)
 
-        # remove the unwanted outputs if event is finished properly
-        if status:
-            remove_unwanted_outputs(final_results_folder, event_id, para_dict_)
-        else:
-            exitErrorTrigger = True
+def run_prepare_in_producer(para_dict_, event_id):
+    """Run prepare_event with its commands registered as look-ahead commands."""
+    _producer.active = True
+    try:
+        return prepare_event(para_dict_, event_id)
+    finally:
+        _producer.active = False
 
-    if exitErrorTriggerInitial:
+
+def main(para_dict_):
+    """Run the events of the job.
+
+    With pipelining, the initial state and MUSIC of event k+1 run in a
+    producer thread while event k is sampled, transported and analyzed.
+    At most one event runs ahead.
+    """
+    startTime = time.time()
+    read_mode = toolkit_parameter("read_in_mode")
+    para_dict_['analyze_HBT'] = toolkit_parameter("analyze_HBT") == 1
+    para_dict_['particle_input'] = ("particle_samples.gz"
+                                    if read_mode == 10 else "particle_list.bin")
+    print("\U0001F3CE  [{}] Number of threads: {}".format(
+        time.asctime(), para_dict_['num_threads']),
+          flush=True)
+
+    event_ids = [
+        str(iev + para_dict_['hydro_id0'])
+        for iev in range(para_dict_['n_hydro'])
+    ]
+    outcomes = []
+    if not para_dict_.get('pipeline_hydro', False):
+        for event_id in event_ids:
+            state = prepare_event(para_dict_, event_id)
+            outcomes.append(finish_event(para_dict_, state, startTime))
+    else:
+        pool = ThreadPoolExecutor(max_workers=1)
+        previous_handler = signal.signal(signal.SIGTERM, exit_on_signal)
+        try:
+            future = pool.submit(run_prepare_in_producer, para_dict_,
+                                 event_ids[0])
+            for index, event_id in enumerate(event_ids):
+                state = future.result()
+                if index + 1 < len(event_ids):
+                    future = pool.submit(run_prepare_in_producer, para_dict_,
+                                         event_ids[index + 1])
+                outcomes.append(finish_event(para_dict_, state, startTime))
+        except BaseException:
+            # A checkpoint (exit 85) or any error: stop the look-ahead hydro.
+            # Its event folder only holds stages that finished.
+            stop_producer(pool)
+            raise
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
+        pool.shutdown(wait=True)
+
+    if "initial_failed" in outcomes:
         sys.exit(71)
-
-    if exitErrorTrigger:
+    if "failed" in outcomes:
         sys.exit(73)
 
 
 if __name__ == "__main__":
+    # The only named option; the others are positional.
+    PIPELINE_HYDRO = "--pipeline_hydro" in sys.argv[1:]
+    sys.argv = [
+        argument for argument in sys.argv if argument != "--pipeline_hydro"
+    ]
     try:
         INITIAL_CONDITION_TYPE = str(sys.argv[1])
         INITIAL_CONDITION_DATABASE = str(sys.argv[2])
@@ -1047,6 +1178,7 @@ if __name__ == "__main__":
         'check_point_flag': CHECK_POINT,
         'afterburner_type': AFTERBURNER_TYPE,
         'kompost_filename': KOMPOST_FILENAME,
+        'pipeline_hydro': PIPELINE_HYDRO,
     }
 
     main(para_dict)

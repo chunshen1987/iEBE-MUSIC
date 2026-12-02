@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from runpy import run_path
 import shutil
+from shlex import quote
 import subprocess
 import sys
 import tempfile
@@ -347,6 +348,191 @@ class JobGenerationTests(TestCase):
         mismatch = self.generate("--continueFlag", "-n_transport", "1")
         self.assert_exit(mismatch, 2)
         self.assertIn("Job inputs differ", mismatch.stderr)
+
+    def test_native_pipeline_budgets_threads_and_passes_the_driver_flag(self):
+        bayes = self.directory/"bayes point.txt"
+        bayes.write_text("calculate_polarization 1\n")
+        options = ("-n_th", "4", "-n_transport", "4", "--pipeline_hydro",
+                   "--hydro_threads", "2", "-b", bayes)
+        result = self.generate(*options)
+        self.assert_exit(result, 0)
+        self.assertIn(
+            "Increasing thread count to 6 to match transport workers "
+            "and hydro threads", result.stdout)
+        job = self.work/"event_0"
+        # The look-ahead stages get the hydro threads; spin runs beside them.
+        self.assertIn("export OMP_NUM_THREADS=2\n",
+                      (job/"run_hydro.sh").read_text())
+        self.assertIn("export OMP_NUM_THREADS=4\n",
+                      (job/"run_spinPol.sh").read_text())
+        self.assert_exit(self.run_command(["bash", job/"submit_job.script"]), 0)
+        argv = json.loads((job/"invocation.json").read_text())
+        self.assertEqual(argv[4:6], ["4", "6"])
+        self.assertEqual(argv[-1], "--pipeline_hydro")
+        recorded = json.loads((self.work/".job_inputs.json").read_text())
+        self.assertEqual((recorded["options"]["pipeline_hydro"],
+                          recorded["options"]["hydro_threads"]), (True, 2))
+        self.assert_exit(self.generate(*options, "--continueFlag"), 0)
+        mismatch = self.generate("-n_th", "4", "-n_transport", "4", "-b", bayes,
+                                 "--continueFlag")
+        self.assert_exit(mismatch, 2)
+        self.assertIn("Job inputs differ", mismatch.stderr)
+
+        # Sequential campaigns keep the earlier metadata and driver arguments.
+        self.work = self.directory/"sequential"
+        self.assert_exit(self.generate("-n_th", "4", "-n_transport", "4"), 0)
+        recorded = json.loads((self.work/".job_inputs.json").read_text())
+        self.assertNotIn("pipeline_hydro", recorded["options"])
+        job = self.work/"event_0"
+        self.assertIn("export OMP_NUM_THREADS=4\n",
+                      (job/"run_hydro.sh").read_text())
+        self.assert_exit(self.run_command(["bash", job/"submit_job.script"]), 0)
+        self.assertNotIn("--pipeline_hydro",
+                         json.loads((job/"invocation.json").read_text()))
+
+    def run_launcher(self,
+                     launcher,
+                     arguments,
+                     supports_pipeline,
+                     environment=None):
+        """Run a container launcher with a stand-in for the image's generator."""
+        generator = self.directory/"image generator.py"
+        options = "--n_transport_per_hydro"
+        if supports_pipeline:
+            options += " --pipeline_hydro --hydro_threads"
+        self.write(
+            generator, f"""#!/usr/bin/env python3
+import json, sys
+if sys.argv[1:] == ["--help"]:
+    print("{options}")
+else:
+    with open("generator-arguments.json", "w") as record:
+        json.dump(sys.argv[1:], record)
+""")
+        generator.chmod(0o700)
+        copy = self.directory/"launcher.sh"
+        copy.write_text(launcher.read_text().replace(
+            "/opt/iEBE-MUSIC/generate_jobs.py", quote(str(generator))))
+        run = self.directory/"run"
+        shutil.rmtree(run, ignore_errors=True)
+        for folder in ("work/event_0", "playground/event_0"):
+            self.write(run/folder/"submit_job.script", "exit 0\n")
+        # The OSG launcher collects the results after a successful run.
+        self.write(run/"collect_job_results.py", "")
+        result = subprocess.run(["bash", copy, *arguments],
+                                cwd=run,
+                                env={
+                                    **self.environment,
+                                    **(environment or {})
+                                },
+                                capture_output=True,
+                                text=True)
+        self.assert_exit(result, 0)
+        return (json.loads(
+            (run/"generator-arguments.json").read_text()), result.stderr)
+
+    @staticmethod
+    def option(arguments, name):
+        return arguments[arguments.index(name) + 1]
+
+    def test_container_pipeline_reaches_the_image_generator(self):
+        self.assert_exit(
+            self.generate("-c",
+                          "wsugrid",
+                          "--gpu",
+                          "-n_th",
+                          "6",
+                          "--pipeline_hydro",
+                          "--hydro_threads",
+                          "2",
+                          container=True), 0)
+        submit = (self.work/"event_0/submit_job.script").read_text()
+        self.assertIn("export IEBE_HYDRO_THREADS=2\n", submit)
+        launch, = [
+            line for line in submit.splitlines()
+            if "./run_singularity.sh" in line
+        ]
+        # ... first_event n_hydro n_transport n_threads seed || status=$?
+        self.assertEqual(
+            launch.split("||")[0].split()[-5:-1], ["0", "1", "4", "6"])
+        sequential = self.directory/"sequential"
+        self.work, pipelined = sequential, self.work
+        self.assert_exit(
+            self.generate("-c",
+                          "wsugrid",
+                          "--gpu",
+                          "-n_th",
+                          "6",
+                          container=True), 0)
+        self.assertNotIn("IEBE_HYDRO_THREADS",
+                         (sequential/"event_0/submit_job.script").read_text())
+
+        for name in ("WSUgrid/run_singularity.sh", "Roihu/run_apptainer.sh"):
+            launcher = self.package/"Cluster_supports"/name
+            arguments = ["work", self.parameters.name, "0", "2", "4", "6", "17"]
+            with self.subTest(launcher=name):
+                argv, _ = self.run_launcher(launcher, arguments, True,
+                                            {"IEBE_HYDRO_THREADS": "2"})
+                self.assertEqual(self.option(argv, "-n_transport"), "4")
+                self.assertEqual(self.option(argv, "--hydro_threads"), "2")
+                self.assertIn("--pipeline_hydro", argv)
+                # Older images run the events in sequence with all threads.
+                argv, warning = self.run_launcher(launcher, arguments, False,
+                                                  {"IEBE_HYDRO_THREADS": "2"})
+                self.assertEqual(self.option(argv, "-n_transport"), "6")
+                self.assertNotIn("--pipeline_hydro", argv)
+                self.assertIn("cannot overlap hydro with transport", warning)
+                argv, _ = self.run_launcher(launcher, arguments, True)
+                self.assertEqual(self.option(argv, "-n_transport"), "4")
+                self.assertNotIn("--pipeline_hydro", argv)
+
+        self.work = self.directory/"osg pipeline"
+        self.assert_exit(
+            self.generate("-c",
+                          "osg",
+                          "--gpu",
+                          "-n_th",
+                          "4",
+                          "--pipeline_hydro",
+                          "-seed",
+                          "3",
+                          "-singularity",
+                          "/ospool/ap40/data/x/i.sif",
+                          container=True), 0)
+        launcher = self.work/"run_singularity.sh"
+        arguments = [self.parameters.name, "0", "2", "4", "3"]
+        argv, _ = self.run_launcher(launcher, arguments, True)
+        self.assertEqual(self.option(argv, "-n_transport"), "3")
+        self.assertEqual(self.option(argv, "-n_th"), "4")
+        self.assertEqual(self.option(argv, "--hydro_threads"), "1")
+        argv, _ = self.run_launcher(launcher, arguments, False)
+        self.assertEqual(self.option(argv, "-n_transport"), "4")
+        self.assertNotIn("--pipeline_hydro", argv)
+
+    def test_pipeline_needs_threads_left_for_transport(self):
+        result = self.generate("-c",
+                               "wsugrid",
+                               "--gpu",
+                               "-n_th",
+                               "2",
+                               "--pipeline_hydro",
+                               "--hydro_threads",
+                               "2",
+                               container=True)
+        self.assert_exit(result, 2)
+        self.assertIn("more --n_threads than --hydro_threads", result.stderr)
+        self.assertFalse(self.work.exists())
+        result = self.run_command([
+            sys.executable,
+            self.package/"Cluster_supports/OSG/generate_submission_script.py",
+            "--gpu", "--pipeline_hydro", "-nth", "1", "-param", self.parameters,
+            "-singularity", "/ospool/ap40/data/x/i.sif", "-w", self.work
+        ])
+        self.assert_exit(result, 2)
+        self.assertIn("more --n_threads than --hydro_threads", result.stderr)
+        result = self.generate("--pipeline_hydro", "--hydro_threads", "0")
+        self.assert_exit(result, 2)
+        self.assertIn("--hydro_threads must be positive", result.stderr)
 
     def test_native_continue_rejects_mismatched_arguments_or_parameters(self):
         self.assert_exit(self.generate(), 0)

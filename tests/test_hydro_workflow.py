@@ -6,9 +6,11 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
@@ -115,7 +117,7 @@ done
 
     def submit(self, initial_type="3DMCGlauber_dynamical", database="self",
                photons=False, polarization=False, afterburner="decay",
-               first_event=0, n_hydro=1):
+               first_event=0, n_hydro=1, pipeline=False):
         parameters = SimpleNamespace(
             control_dict=dict(save_ipglasma_results=False,
                               save_kompost_results=True,
@@ -127,7 +129,7 @@ done
         )
         generate_jobs.generate_full_job_script(
             "local", str(self.job), str(database), initial_type, n_hydro,
-            first_event, 2, 2, parameters, afterburner)
+            first_event, 2, 2, parameters, afterburner, pipeline_hydro=pipeline)
         return subprocess.run(["bash", "submit_job.script"], cwd=self.job,
                               text=True, capture_output=True, check=False)
 
@@ -628,3 +630,173 @@ printf "event $count" > music_input
         self.assert_exit(result, 85)
         path = self.job / "checkpoint/EVENT_RESULTS_3.tar.gz"
         self.assertEqual(path.read_text(), "checkpoint fixture")
+
+    def timed_stubs(self, hydro_seconds, transport_seconds):
+        """Stubs that log their run times and pass the Glauber seed along.
+
+        The seed reaches the strings, the surface and the samples, and also
+        the rapidity shift. The analysis fails unless the staged shift
+        belongs to the event that produced the samples.
+        """
+        log = self.job/"timeline.txt"
+        now = "$(python3 -c 'import time; print(time.time())')"
+        self.write("3dMCGlauber/input", "seed 5\n")
+        self.write("hadronic_afterburner_toolkit/parameters.dat",
+                   "readRapidityShiftFromFile = 1\n")
+        self.executable(
+            "3dMCGlauber/3dMCGlb.e", """
+printf '%s' "$3" > strings_event_0.dat
+printf '3 4\n' > spectators_event_0.dat
+printf '5 6\n' > binaryCollisions_event_0.dat
+printf '%s' "$3" > rapidity_shift.dat
+""")
+        self.executable(
+            "MUSIC/MUSIChydro", f"""
+echo "hydro_start {now}" >> {log}
+sleep {hydro_seconds}
+cp initial/strings.dat surface.dat
+printf 'start time' > music_input
+echo "hydro_end {now}" >> {log}
+""")
+        for worker in range(2):
+            self.executable(
+                f"Trasport_ev_{worker}/iSS/iSS.e", f"""
+echo "iss_start {now}" >> {log}
+sleep {transport_seconds}
+printf '%s' "$(cat results/surface.dat)" > particle_samples.bin
+echo "iss_end {now}" >> {log}
+""")
+        outputs = "\n".join(f"printf '# units\\n1 2\\n' > results/{name}"
+                            for name in driver.REQUIRED_ANALYSIS_FILES)
+        self.executable(
+            "hadronic_afterburner_toolkit/hadronic_afterburner_tools.e",
+            'shift="$(cat rapidity_shift.dat)"\n'
+            'test "$(cat results/particle_list.bin)" = "$shift$shift" || exit 8\n'
+            + outputs)
+        return log
+
+    @staticmethod
+    def intervals(log, stage):
+        times = [line.split() for line in log.read_text().splitlines()]
+        starts = [float(t) for name, t in times if name == f"{stage}_start"]
+        ends = [float(t) for name, t in times if name == f"{stage}_end"]
+        return list(zip(starts, ends))
+
+    def pipeline_parameters(self, n_hydro, check_point):
+        return dict(initial_condition="self",
+                    initial_type="3DMCGlauber_dynamical",
+                    n_hydro=n_hydro,
+                    hydro_id0=0,
+                    n_transport=2,
+                    num_threads=2,
+                    save_ipglasma=False,
+                    save_kompost=False,
+                    save_hydro=True,
+                    save_transport=True,
+                    compute_polarization=False,
+                    compute_photons=False,
+                    seed_add=0,
+                    check_point_flag=check_point,
+                    afterburner_type="decay",
+                    kompost_filename="ekt",
+                    pipeline_hydro=True)
+
+    def test_pipelined_hydro_overlaps_transport_with_serial_results(self):
+        samples = {}
+        for pipeline in (False, True):
+            for folder in self.job.glob("EVENT_RESULTS_*"):
+                shutil.rmtree(folder)
+            log = self.timed_stubs(0.5, 0.5)
+            log.unlink(missing_ok=True)
+            self.assert_exit(self.submit(n_hydro=3, pipeline=pipeline), 0)
+            samples[pipeline] = [
+                (self.job/f"EVENT_RESULTS_{event}/particle_list_{event}.bin"
+                ).read_bytes() for event in range(3)
+            ]
+            transport = self.intervals(log, "iss")
+            overlapping = [
+                any(h0 < t1 and t0 < h1
+                    for t0, t1 in transport)
+                for h0, h1 in self.intervals(log, "hydro")
+            ]
+            # The hydro of every event after the first runs during transport.
+            self.assertEqual(overlapping, [False, pipeline, pipeline])
+        self.assertEqual(samples[False], samples[True])
+        self.assertEqual(len(set(samples[True])), 3)
+
+    def test_checkpoint_stops_the_lookahead_hydro(self):
+        log = self.timed_stubs(2.0, 0.1)
+        real_checkpoint = driver.checkPoint
+
+        def checkpoint_during_next_hydro(*args):
+            time.sleep(0.5)
+            real_checkpoint(*args)
+
+        clock = iter([0.0] + [1e6]*100)
+        try:
+            with working_directory(self.job), \
+                    patch.object(driver, "checkPoint",
+                                 checkpoint_during_next_hydro), \
+                    patch.object(driver.time, "time", lambda: next(clock)), \
+                    self.assertRaises(SystemExit) as stop:
+                start = time.monotonic()
+                driver.main(self.pipeline_parameters(2, True))
+            elapsed = time.monotonic() - start
+        finally:
+            driver._stop_producer.clear()
+        self.assertEqual(stop.exception.code, 85)
+        # The exit came before the second hydro (2 s) could have finished.
+        self.assertLess(elapsed, 3.5)
+        self.assertTrue((self.job/"EVENT_RESULTS_0.tar.gz").is_file())
+        self.assertTrue((self.job/"EVENT_RESULTS_1/strings_1.dat").is_file())
+        self.assertFalse((self.job/"EVENT_RESULTS_1/hydro_results_1").exists())
+        time.sleep(2.5)
+        self.assertEqual(len(self.intervals(log, "hydro")), 1)
+        self.assertEqual(log.read_text().count("hydro_start"), 2)
+
+        # The restart reuses event 1's initial state and finishes both events.
+        with working_directory(self.job):
+            driver.main(self.pipeline_parameters(2, False))
+        for event in range(2):
+            self.assertTrue(
+                driver.packaged_event_is_good(
+                    self.job/f"EVENT_RESULTS_{event}/spvn_results_{event}.h5",
+                    f"spvn_results_{event}"))
+
+    def test_sigterm_stops_the_lookahead_hydro(self):
+        log = self.timed_stubs(2.0, 3.0)
+        parameters = SimpleNamespace(control_dict=dict(
+            save_ipglasma_results=False,
+            save_kompost_results=False,
+            save_hydro_surfaces=True,
+            save_UrQMD_files=True,
+            compute_polarization=False,
+            compute_photon_emission=False),
+                                     kompost_dict={})
+        generate_jobs.generate_full_job_script("local",
+                                               str(self.job),
+                                               "self",
+                                               "3DMCGlauber_dynamical",
+                                               2,
+                                               0,
+                                               2,
+                                               2,
+                                               parameters,
+                                               "decay",
+                                               pipeline_hydro=True)
+        self.assertIn(" --pipeline_hydro\n",
+                      (self.job/"submit_job.script").read_text())
+        job = subprocess.Popen(["bash", "submit_job.script"],
+                               cwd=self.job,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 10
+        while log.read_text().count(
+                "hydro_start") < 2 if log.exists() else True:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        job.terminate()
+        self.assertEqual(job.wait(timeout=10), 128 + signal.SIGTERM)
+        time.sleep(2.5)
+        self.assertEqual(log.read_text().count("hydro_end"), 1)
+        self.assertFalse((self.job/"EVENT_RESULTS_1/hydro_results_1").exists())
