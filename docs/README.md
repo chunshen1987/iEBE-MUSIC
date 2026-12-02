@@ -27,6 +27,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Container builds
 
+- iSS stopped with `Illegal instruction` on an OSG GPU node because SMASH, which iSS builds, compiles with `-march=native` by default. The note covers the cause, the `SMASH_ARCH_FLAG` fix pinned at iSS `963a26e`, and the remaining checks. [iSS illegal instruction on OSG](2026-12-02-iss-illegal-instruction.md)
 - The CUDA Ubuntu runtime uses the host NVIDIA driver, and generated CUDA jobs request Apptainer or Singularity GPU passthrough. [CUDA host driver passthrough](2026-11-30-cuda-host-driver.md)
 - The Ubuntu publish failures came from Zenodo HTTP 403 responses. The Ubuntu build can verify and use the chains from a pinned OSG image. [Ubuntu Docker builds and Zenodo HTTP 403](2026-11-29-ubuntu-docker-zenodo-failure.md)
 - The slim OSG EL9 images include Open MPI and measured 827 MB for CPU, removed on 2026-12-01, and 846 MB for CUDA. The report covers layer sizes, runtime packaging, and generated-event checks. [Slim OSG EL9 containers](2026-11-29-osg-image-size.md)
