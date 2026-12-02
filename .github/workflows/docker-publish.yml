@@ -2,7 +2,8 @@ name: CI to Docker Hub
 
 on:
   push:
-    branches: [main, dev, devGPU]
+    # Every branch, including names with a slash; tags use docker-publish-tags.yml.
+    branches: ['**']
 
 env:
   IMAGE_NAME: chunshen1987/iebe-music
@@ -27,6 +28,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v2
 
+      - name: Derive the image tag from the branch name
+        id: tag
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          # Docker tags allow only [A-Za-z0-9_.-] and at most 128 characters.
+          # Branch names such as user/topic are rewritten to user-topic.
+          suffix=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9_.-' '-')
+          echo "suffix=${suffix:0:100}" >> "$GITHUB_OUTPUT"
+
       - name: Log into Docker Hub
         uses: docker/login-action@28218f9b04b4f3f62068d7b6ce6ca5b26e35336c
         with:
@@ -43,7 +54,7 @@ jobs:
           build-args: |
             IEBE_MUSIC_REF=${{ github.ref_name }}
           tags: |
-            ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ github.ref_name }}
+            ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ steps.tag.outputs.suffix }}
 
       - name: Image digest
         run: echo ${{ steps.docker_build.outputs.digest }}
