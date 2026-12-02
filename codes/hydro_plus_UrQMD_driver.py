@@ -137,14 +137,28 @@ def fecth_an_3DMCGlauber_smooth_event(database_path, iev):
         return False, ""
 
 
-def mapEventIdToCentrality(event_id):
-    """This function maps the event_id to centrality bin for 3D-Glauber model
-       It makes sure the centrality are evenly distributed over different
-       simulation jobs when nev > 1
+def mapEventIdToCentrality(event_id, pack_neighbors=False):
+    """Return the lower edge (%) of the 1% centrality bin of a 3D-Glauber event.
+
+    Every block of 100 consecutive event IDs covers each 1% bin once. One
+    decimal digit of the ID selects the decile in the order 0, 90, 10, 80,
+    ..., 40, 50 %, and the other selects the 1% bin inside it.
+
+    By default the last digit selects the decile, so consecutive events
+    alternate between central and peripheral collisions. This balances the
+    work of MPI jobs that each run a few consecutive events.
+
+    With pack_neighbors (used with --pipeline_hydro) the tens digit selects
+    the decile. Ten consecutive events then share a decile and step through
+    adjacent 1% bins, so the hydro of the next event takes about as long as
+    the transport of the current one. Successive blocks of ten still
+    alternate between central and peripheral deciles.
     """
     event_id = event_id % 100
     b = event_id % 10
     a = int((event_id - b)/10)
+    if pack_neighbors:
+        a, b = b, a
     centrality = 0
     if (b % 2) == 0:
         centrality = b/2*10 + a
@@ -218,8 +232,12 @@ def toolkit_parameter(parameter):
 
 
 def stage_local_glauber_event(database, initial_type, event_id, seed_add,
-                             final_results_folder):
-    """Use the event archive as the source of truth for the Glauber inputs."""
+                             final_results_folder, pack_centrality=False):
+    """Use the event archive as the source of truth for the Glauber inputs.
+
+    pack_centrality selects the centrality mapping of the pipelined workflow
+    (see mapEventIdToCentrality).
+    """
     dynamical = initial_type == "3DMCGlauber_dynamical"
     model_output = "strings" if dynamical else "participants"
     initial_name = (f"strings_{event_id}.dat" if dynamical
@@ -259,8 +277,12 @@ def stage_local_glauber_event(database, initial_type, event_id, seed_add,
         command = ["./3dMCGlb.e", "1", "input",
                    str(glauber_seed(event_id, seed_add))]
         if database == "self":
-            cen_min = mapEventIdToCentrality(event_id)
+            cen_min = mapEventIdToCentrality(event_id, pack_centrality)
             command.extend([f"cenMin={cen_min}", f"cenMax={cen_min + 1}"])
+            print(
+                f"Event {event_id}: 3D-Glauber centrality "
+                f"{cen_min:g}-{cen_min + 1:g}%",
+                flush=True)
         if call(command, cwd=glauber_folder) != 0:
             return False, str(initial_file)
         if (not nonempty_file(glauber_folder / generated_initial)
@@ -301,7 +323,7 @@ def stage_toolkit_rapidity_shift(para_dict, final_results_folder):
 
 
 def get_initial_condition(database, initial_type, event_id, seed_add,
-                          final_results_folder):
+                          final_results_folder, pack_centrality=False):
     """Fetch or generate the initial state and stage it for the next code."""
     if "IPGlasma" in initial_type:
         local_folder = Path("ipglasma", "ipglasma_results")
@@ -344,7 +366,8 @@ def get_initial_condition(database, initial_type, event_id, seed_add,
         if (initial_type == "3DMCGlauber_participants"
                 or database in ("self", "fixCentrality")):
             return stage_local_glauber_event(database, initial_type, event_id,
-                                             seed_add, final_results_folder)
+                                             seed_add, final_results_folder,
+                                             pack_centrality)
         filename = fecth_an_3DMCGlauber_event(database, event_id)
         shutil.copyfile(filename, "MUSIC/initial/strings.dat")
         return True, filename
@@ -942,10 +965,10 @@ def prepare_event(para_dict_, event_id):
         f"[{time.asctime()}] Event {event_id}: getting initial conditions ...",
         flush=True)
     try:
-        init_status, ifile = get_initial_condition(initial_condition,
-                                                   initial_type, int(event_id),
-                                                   para_dict_['seed_add'],
-                                                   final_results_folder)
+        init_status, ifile = get_initial_condition(
+            initial_condition, initial_type, int(event_id),
+            para_dict_['seed_add'], final_results_folder,
+            para_dict_.get('pipeline_hydro', False))
         if init_status and initial_type == "3DMCGlauber_consttau":
             filename = path.basename(ifile)
             shutil.copyfile(ifile, "MUSIC/initial/initial_TA.dat")

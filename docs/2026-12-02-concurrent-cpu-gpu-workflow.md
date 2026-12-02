@@ -79,6 +79,10 @@ early therefore changes neither its seeds nor its outputs. With a fixed seed,
 serial and pipelined stub runs gave byte-identical per-event samples. Runs
 with random seeds (`-1`) stay unreproducible, as before.
 
+The pipelined mode does change one input: the centrality bin that a
+3D-Glauber event generated in the job receives for a given ID
+(finding 6).
+
 ### 2. One shared file moved to the consumer (demonstrated)
 
 `stage_local_glauber_event` used to copy the event's `rapidity_shift.dat`
@@ -175,6 +179,59 @@ still helps when they are short compared with transport.
 - **Exit codes:** 71 still takes precedence over 73. Per-event outcomes
   replace the two shared flags.
 
+### 6. Alternating centralities defeat the overlap (code reading, demonstrated with stubs)
+
+With database `self`, 3D-Glauber receives the 1% centrality cut
+`cenMin=c cenMax=c+1`. The cut comes from `mapEventIdToCentrality`. The last
+digit of the ID selects the decile in the order 0, 90, 10, 80, …, 40, 50%,
+and the tens digit selects the 1% bin. Consecutive IDs therefore alternate
+between central and peripheral collisions: IDs 0, 1, 2, 3 give 0, 90, 10,
+80%. This balances MPI jobs that each run a few consecutive events.
+
+In the pipeline, each step lasts `max(P_{k+1}, C_k)`, which pairs the next
+hydro with the current transport. With alternating events, every step pairs
+a central stage with a peripheral one. The step lasts as long as the central
+stage, and the other resource idles for most of it.
+
+Take P = C = w for each event:
+
+- Total time: `w_0 + Σ_k max(w_k, w_{k+1}) + w_{N-1}`.
+- Monotone or single-peaked orderings: `Σ w + w_max`, the minimum up to the
+  unavoidable fill and drain.
+- Alternating heavy (10) and light (1) events, four events: 41 units,
+  against 44 serial and 32 with the two heavy events first.
+
+**Change.** With `--pipeline_hydro`, `mapEventIdToCentrality(event_id,
+pack_neighbors=True)` swaps the two digits:
+
+- The tens digit selects the decile, still in the order 0, 90, 10, 80, ….
+- The last digit selects the 1% bin.
+
+Ten consecutive IDs then fill one decile in adjacent bins: IDs 0–9 give
+0–9%, 10–19 give 90–99%, and 20–29 give 10–19%.
+
+Properties:
+
+- **Jobs:** a job of up to ten events, aligned to a block of ten, is packed
+  into one decile. Longer jobs hold one or more such runs with one jump
+  between consecutive blocks.
+- **MPI balance:** successive blocks of ten still alternate central and
+  peripheral deciles, so jobs of ten events keep the coarse central and
+  peripheral balance.
+- **Coverage:** both mappings cover every 1% bin exactly once per 100
+  consecutive IDs. A campaign of whole 100-ID blocks has the same bins in
+  both modes. Smaller pipelined campaigns are concentrated in a few deciles;
+  for example, IDs 0–19 give 0–9% and 90–99%.
+- **Event identity:** for a given ID and base seed, the 3D-Glauber seed is
+  unchanged, but the centrality bin differs between modes. The same event ID
+  is therefore a different collision in sequential and pipelined campaigns.
+  Initial states from databases, IPGlasma, and `fixCentrality` are not
+  affected.
+- **Sequential runs:** they use the original mapping and keep the same
+  command line, including float values such as `cenMin=90.0`.
+- **Provenance:** the driver logs the cut of each event as
+  `Event <id>: 3D-Glauber centrality <c>-<c+1>%`.
+
 ## Implementation
 
 ### Driver
@@ -187,6 +244,8 @@ still helps when they are short compared with transport.
 - The look-ahead commands run through a tracked `call`, and the driver adds
   `terminate_producer_commands`, `stop_producer`, and the SIGTERM handler.
 - `stage_toolkit_rapidity_shift` stages the rapidity shift in the consumer.
+- With `--pipeline_hydro`, `mapEventIdToCentrality` gives consecutive
+  3D-Glauber events adjacent centrality bins (finding 6).
 
 ### Native jobs
 
@@ -234,7 +293,7 @@ All checks used stub executables. No physics codes ran, and nothing ran on
 a GPU. Platform: macOS, Python 3.14, pytest.
 
 **Full suite.** `TMPDIR=/private/tmp python3 -m pytest -q tests/` passed:
-70 tests and 72 subtests. Six of the tests are new.
+71 tests and 72 subtests. Seven of the tests are new.
 
 **`tests/test_hydro_workflow.py`:**
 
@@ -248,7 +307,16 @@ a GPU. Platform: macOS, Python 3.14, pytest.
   - The hydro of events 1 and 2 overlapped iSS in pipelined mode and not in
     serial mode.
   - The samples were byte-identical between modes and distinct across
-    events.
+    events. The Glauber stand-in ignores the centrality cut, so the samples
+    follow the seeds only.
+  - 3D-Glauber received `cenMin=0.0, 90.0, 10.0` in serial mode and
+    `cenMin=0.0, 1.0, 2.0` in pipelined mode.
+- **`test_centrality_mappings_cover_every_bin_once_per_hundred_events`:**
+  checked IDs 0–299.
+  - The default mapping equals the previous implementation.
+  - Both mappings cover each 1% bin once per 100 IDs.
+  - In pipelined mode, every block of ten IDs steps through adjacent bins,
+    and the blocks alternate deciles 0, 90, 10, 80, ….
 - **`test_checkpoint_stops_the_lookahead_hydro`:** the walltime trigger is
   forced 0.5 s into event 1's 2 s hydro.
   - The driver exited 85 within 3.5 s.
@@ -306,11 +374,21 @@ a GPU. Platform: macOS, Python 3.14, pytest.
   workflow is used. Older images run the events in sequence.
 - Live scheduler behavior has not been exercised: Slurm and HTCondor signal
   delivery, and OSG checkpoint transfer with a look-ahead event folder.
+- The gain from packing centralities rests on the timing model and on the
+  workload growing with centrality. It has not been measured with real
+  3D-Glauber events.
+- Jobs of more than ten events, or jobs that do not start at a multiple of
+  ten, include a jump between deciles. A mapping tied to the job layout could
+  avoid this, but the centrality of an ID would then depend on the campaign
+  layout.
 
 ## Provenance
 
 - Repository: branch `concurrentCPUGPU`, based on `ac6fa10`.
 - MUSIC `c95a313866cad8e42178bfde368319e1da1c0fcf`, read only.
 - No physics parameters, seeds, file formats, or HDF5 contents changed.
-  Sequential runs produce the same outputs as before. Pipelined runs with a
-  fixed seed produce the same per-event outputs as sequential runs.
+  Sequential runs produce the same outputs as before.
+- With a fixed seed, pipelined runs produce the same per-event outputs as
+  sequential runs, except for 3D-Glauber events generated in the job
+  (database `self`). Those get a different 1% centrality bin for the same
+  ID, and the same set of bins over whole 100-ID blocks.

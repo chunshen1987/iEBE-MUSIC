@@ -44,12 +44,23 @@ ahead. These look-ahead stages use :code:`--hydro_threads` OpenMP threads
 The other threads run the transport workers, photons, and spin.
 :code:`generate_jobs.py` raises :code:`-n_th` to at least
 :code:`-n_transport` plus :code:`--hydro_threads`. The container generators
-use :code:`-n_th` minus :code:`--hydro_threads` transport workers. Each
-event keeps its own seeds and results, so a fixed seed gives the same
-events as a sequential job. The overlap only pays off with several events
-per job (:code:`-n_hydro`, or :code:`-nev` for the standalone OSG
-generator). Container images that predate the option run the events in
-sequence with all threads.
+use :code:`-n_th` minus :code:`--hydro_threads` transport workers. The
+overlap only pays off with several events per job (:code:`-n_hydro`, or
+:code:`-nev` for the standalone OSG generator). Container images that
+predate the option run the events in sequence with all threads.
+
+With 3D-Glauber events generated in the job (database :code:`self`), the
+event ID selects the 1% centrality bin, and :code:`--pipeline_hydro`
+changes the mapping. Sequential jobs alternate central and peripheral bins
+(IDs 0, 1, 2 give 0%, 90%, 10%) to balance the work of MPI jobs. Pipelined
+jobs step through adjacent bins, so the next event's hydro takes about as
+long as the current event's transport. IDs 0–9 give 0–9% and IDs 10–19
+give 90–99%; successive blocks of ten still alternate central and
+peripheral deciles. Both mappings cover every 1% bin once per 100
+consecutive event IDs. Use whole blocks of 100 IDs for minimum-bias
+samples; smaller pipelined campaigns are concentrated in a few deciles.
+An event ID keeps its seeds in both modes but gets a different centrality
+bin. Other initial states give the same events in both modes.
 
 With the default ``control_dict['afterburner_type'] = 'UrQMD'``, each sampler
 worker runs hadronic transport inside iSS with ``afterburner_type = 1`` and

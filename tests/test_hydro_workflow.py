@@ -649,6 +649,7 @@ printf '%s' "$3" > strings_event_0.dat
 printf '3 4\n' > spectators_event_0.dat
 printf '5 6\n' > binaryCollisions_event_0.dat
 printf '%s' "$3" > rapidity_shift.dat
+echo "$4" >> ../centrality_cuts.txt
 """)
         self.executable(
             "MUSIC/MUSIChydro", f"""
@@ -702,13 +703,16 @@ echo "iss_end {now}" >> {log}
                     pipeline_hydro=True)
 
     def test_pipelined_hydro_overlaps_transport_with_serial_results(self):
-        samples = {}
+        samples, cuts = {}, {}
         for pipeline in (False, True):
             for folder in self.job.glob("EVENT_RESULTS_*"):
                 shutil.rmtree(folder)
             log = self.timed_stubs(0.5, 0.5)
             log.unlink(missing_ok=True)
+            (self.job/"centrality_cuts.txt").unlink(missing_ok=True)
             self.assert_exit(self.submit(n_hydro=3, pipeline=pipeline), 0)
+            cuts[pipeline] = (self.job
+                              /"centrality_cuts.txt").read_text().split()
             samples[pipeline] = [
                 (self.job/f"EVENT_RESULTS_{event}/particle_list_{event}.bin"
                 ).read_bytes() for event in range(3)
@@ -721,8 +725,43 @@ echo "iss_end {now}" >> {log}
             ]
             # The hydro of every event after the first runs during transport.
             self.assertEqual(overlapping, [False, pipeline, pipeline])
+        # The stand-in ignores the centrality cut, so the samples follow the
+        # seeds, which do not depend on the mode or the execution order.
         self.assertEqual(samples[False], samples[True])
         self.assertEqual(len(set(samples[True])), 3)
+        # Sequential jobs alternate central and peripheral events; pipelined
+        # jobs step through adjacent 1% bins.
+        self.assertEqual(cuts[False],
+                         ["cenMin=0.0", "cenMin=90.0", "cenMin=10.0"])
+        self.assertEqual(cuts[True], ["cenMin=0.0", "cenMin=1.0", "cenMin=2.0"])
+
+    def test_centrality_mappings_cover_every_bin_once_per_hundred_events(self):
+
+        def original(event_id):
+            event_id = event_id % 100
+            b = event_id % 10
+            a = int((event_id - b)/10)
+            if (b % 2) == 0:
+                return b/2*10 + a
+            return (9 - (b - 1)/2)*10 + a
+
+        ids = range(300)
+        alternating = [driver.mapEventIdToCentrality(i) for i in ids]
+        packed = [driver.mapEventIdToCentrality(i, True) for i in ids]
+        self.assertEqual(alternating, [original(i) for i in ids])
+        for mapping in (alternating, packed):
+            for start in range(0, 300, 100):
+                self.assertEqual(sorted(mapping[start:start + 100]),
+                                 list(map(float, range(100))))
+        # Blocks of ten consecutive events fill one decile in adjacent bins,
+        # and successive blocks alternate central and peripheral deciles.
+        self.assertEqual(packed[:10], list(map(float, range(10))))
+        self.assertEqual(
+            [packed[i] for i in range(0, 100, 10)],
+            [0.0, 90.0, 10.0, 80.0, 20.0, 70.0, 30.0, 60.0, 40.0, 50.0])
+        for start in range(0, 300, 10):
+            block = packed[start:start + 10]
+            self.assertEqual(block, [block[0] + i for i in range(10)])
 
     def test_checkpoint_stops_the_lookahead_hydro(self):
         log = self.timed_stubs(2.0, 0.1)
