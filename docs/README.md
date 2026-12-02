@@ -20,6 +20,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Job generation and event execution
 
+- OSG container jobs log sampled host memory and scratch disk usage. The note explains the measurements and how to find HTCondor's own accounting. [OSG container resource usage](2026-12-02-osg-container-resource-usage.md)
 - An audit of the generators and driver found shared transport seeds, broken HBT averaging, stale node-local reuse, and lossy collection. The note records the fixes for seeds, HBT averaging, node-local folders, native collection, partly failed container and MPI jobs, minimum-bias container campaigns, NERSC CPU allocation, build failures, the WSU restart helper, checkpoints, minor findings, and the removal of three obsolete cluster scripts. [Job generation and driver audit](2026-12-01-job-generation-and-driver-audit.md)
 - Container jobs can request GPUs on Wayne State Grid, NERSC, and OSG. The note covers MUSIC settings, OSDF image staging, OSG base seeds, and the standalone OSG workflow with a shared Medium duration category. [GPU container job submission](2026-11-30-container-gpu-jobs.md)
 - Job generation stages complete native and container campaigns before publishing them. The note covers effective parameter validation, scheduler task counts, launcher failures, HDF5 collection, the minimum-bias allocation limit (fixed later), and why progress output refers to staging. [Native and container job generation](2026-11-27-job-generation.md)

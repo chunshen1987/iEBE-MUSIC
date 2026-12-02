@@ -10,6 +10,7 @@ from shlex import quote
 import shutil
 
 FILENAME = "singularity.submit"
+RESOURCE_MONITOR = "measure_job_resources.py"
 
 
 def resolve_osg_image(image):
@@ -46,7 +47,7 @@ def submit_file_argument(filename):
 def validate_campaign_filenames(parameter_file, bayes_file):
     reserved = {
         FILENAME, "run_singularity.sh", "collect_job_results.py", "log",
-        "playground", "checkpoint", "RESULTS.h5"
+        RESOURCE_MONITOR, "playground", "checkpoint", "RESULTS.h5"
     }
     for filename in (parameter_file, bayes_file):
         if filename is None:
@@ -79,7 +80,7 @@ def write_submission_script(folder,
     if bayes_file is not None:
         inputs.append(bayes_file)
         arguments += " " + submit_file_argument(bayes_file)
-    inputs.append("collect_job_results.py")
+    inputs.extend(("collect_job_results.py", RESOURCE_MONITOR))
 
     with (folder/FILENAME).open("w") as submit:
         submit.write(container_submit_header(image))
@@ -105,6 +106,7 @@ transfer_checkpoint_files = checkpoint
 
 log = log/job.$(Cluster).$(Process).log
 output = log/job.$(Cluster).$(Process).output
+stream_output = True
 error = log/job.$(Cluster).$(Process).error
 
 max_idle = 1000
@@ -145,6 +147,15 @@ printf "Job is running on node: `/bin/hostname`\\n"
 printf "system kernel: `uname -r`\\n"
 printf "Job running as user: `/usr/bin/id`\\n"
 
+python3 measure_job_resources.py "$$" &
+monitor_pid=$!
+finish_resource_monitor() {
+    kill "$monitor_pid" 2>/dev/null || true
+    wait "$monitor_pid" 2>/dev/null || true
+    python3 measure_job_resources.py "$$" --final || true
+}
+trap finish_resource_monitor EXIT
+
 generator=/opt/iEBE-MUSIC/generate_jobs.py
 transport_flag=-n_transport
 # Older container images expose only the UrQMD-named flag.
@@ -169,7 +180,7 @@ done
 if (cd playground/event_0 && bash submit_job.script); then
 """)
     script.write(
-        f'    exec python3 collect_job_results.py RESULTS.h5 --work playground{expected_arg}\n'
+        f'    python3 collect_job_results.py RESULTS.h5 --work playground{expected_arg}\n'
     )
     script.write(f"""else
     status=$?
@@ -220,6 +231,8 @@ def write_campaign(folder,
                              folder/f"centrality_{label}"/parameter_file.name,
                              database)
     shutil.copy2(collector, folder/"collect_job_results.py")
+    shutil.copy2(Path(__file__).resolve().with_name(RESOURCE_MONITOR),
+                 folder/RESOURCE_MONITOR)
     (folder/"log").mkdir()
     write_job_running_script(folder, bayes_file is not None)
     memory = 4*n_threads if memory_per_job is None else memory_per_job

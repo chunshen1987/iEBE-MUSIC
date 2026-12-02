@@ -43,6 +43,7 @@ class JobGenerationTests(TestCase):
                 "Cluster_supports/Anvil/job_MPI_wrapper.py",
                 "Cluster_supports/NERSC/job_MPI_wrapper.py",
                 "Cluster_supports/OSG/generate_submission_script.py",
+                "Cluster_supports/OSG/measure_job_resources.py",
                 "Cluster_supports/Roihu/collect_results.sh",
                 "Cluster_supports/Roihu/run_apptainer.sh",
                 "Cluster_supports/Stampede2/job_MPI_wrapper.py",
@@ -759,7 +760,8 @@ sys.exit(0 if len(good) == 3 else 73)
                 "universe = container", f"container_image = osdf://{image}",
                 "request_gpus = 1", "gpus_minimum_capability = 7.0",
                 f"arguments = \"'{self.parameters.name}' $(first_event) 2 2 17 '{bayes.name}'\"",
-                f"transfer_input_files = {self.parameters.name}, {bayes.name}, collect_job_results.py",
+                f"transfer_input_files = {self.parameters.name}, {bayes.name}, "
+                "collect_job_results.py, measure_job_resources.py",
                 "queue first_event from (\n7\n9\n11\n)",
                 "transfer_checkpoint_files = checkpoint",
                 'transfer_output_remaps = "RESULTS.h5=RESULTS_$(Process).h5"'):
@@ -784,6 +786,8 @@ sys.exit(0 if len(good) == 3 else 73)
                                 capture_output=True,
                                 text=True)
         self.assert_exit(result, 73)
+        self.assertRegex(result.stdout,
+                         r"RESOURCE_USAGE .* final .*scratch_disk_kib=\d+")
         self.assertFalse((self.work / "RESULTS.h5").exists())
         for event in (7, 8):
             destination = (native if event == 7 else self.work) / f"EVENT_RESULTS_{event}"
@@ -803,15 +807,37 @@ sys.exit(0 if len(good) == 3 else 73)
                    "touch EVENT_RESULTS_8.tar.gz\nexit 85\n")
         result = subprocess.run(command, cwd=self.work, capture_output=True, text=True)
         self.assert_exit(result, 85)
+        self.assertRegex(result.stdout,
+                         r"RESOURCE_USAGE .* final .*scratch_disk_kib=\d+")
         self.assertTrue((self.work / "checkpoint/EVENT_RESULTS_8.tar.gz").is_file())
         self.assertTrue((self.work / "checkpoint/EVENT_RESULTS_7").is_dir())
         self.write(native / "submit_job.script",
                    'set -e\ntest -f EVENT_RESULTS_8.tar.gz\n'
-                   'mv ../../EVENT_RESULTS_8 .\n')
+                   'mv ../../EVENT_RESULTS_8 .\n'
+                   'dd if=/dev/zero of=scratch.bin bs=1024 count=1024\n')
         result = subprocess.run(command, cwd=self.work, capture_output=True, text=True)
         self.assert_exit(result, 0)
+        final = next(
+            line for line in result.stdout.splitlines()
+            if line.startswith("RESOURCE_USAGE ") and " final " in line)
+        self.assertGreaterEqual(int(final.split("scratch_disk_kib=")[1]), 1024)
         with h5py.File(self.work / "RESULTS.h5") as archive:
             self.assertEqual(set(archive), {"spvn_results_7", "spvn_results_8"})
+
+    def test_osg_resource_monitor_counts_only_job_processes(self):
+        monitor = run_path(
+            str(self.package/"Cluster_supports/OSG/measure_job_resources.py"))
+        proc = self.directory/"proc"
+        for pid, parent, pages in (
+                (10, 1, 3), (11, 10, 7), (12, 10, 12), (13, 11, 21),
+                (14, 10, 100), (15, 14, 200), (16, 1, 400)):
+            fields = ["S", str(parent), *["0"]*19, str(pages)]
+            self.write(proc/str(pid)/"stat", f"{pid} (test ) process) "
+                       + " ".join(fields))
+        self.write(proc/"17/stat", "17 (incomplete) S 10")
+        expected_kib = 43*os.sysconf("SC_PAGE_SIZE") // 1024
+        self.assertEqual(monitor["job_rss_kib"](10, 14, proc), expected_kib)
+        self.assertIsNone(monitor["job_rss_kib"](99, 14, proc))
 
     def test_standalone_osg_cli_generates_cpu_and_gpu_submit_files(self):
         command = [
@@ -834,7 +860,8 @@ sys.exit(0 if len(good) == 3 else 73)
             cpu)
         self.assertIn("queue first_event from (\n0\n3\n)", cpu)
         self.assertIn(
-            f"transfer_input_files = {self.parameters.name}, collect_job_results.py",
+            f"transfer_input_files = {self.parameters.name}, collect_job_results.py, "
+            "measure_job_resources.py",
             cpu)
 
         with self.parameters.open("a") as config:
@@ -876,7 +903,8 @@ sys.exit(0 if len(good) == 3 else 73)
         self.assertEqual(
             [line for line in submit.splitlines() if line not in gpu_requests],
             configured_cpu.splitlines())
-        for name in ("run_singularity.sh", "collect_job_results.py"):
+        for name in ("run_singularity.sh", "collect_job_results.py",
+                     "measure_job_resources.py"):
             self.assertEqual((cpu_folder/name).read_bytes(),
                              (self.work/name).read_bytes())
         for item in (
@@ -884,7 +912,8 @@ sys.exit(0 if len(good) == 3 else 73)
                 "request_gpus = 1", "gpus_minimum_capability = 7.0",
                 "JobBatchName = iEBEMUSIC_run", "request_memory = 12 GB",
                 f"arguments = \"'{self.parameters.name}' $(first_event) 3 2 17 '{bayes.name}'\"",
-                f"transfer_input_files = {self.parameters.name}, {bayes.name}, collect_job_results.py",
+                f"transfer_input_files = {self.parameters.name}, {bayes.name}, "
+                "collect_job_results.py, measure_job_resources.py",
                 "queue first_event from (\n7\n10\n)"):
             self.assertIn(item, submit)
         for directive in (
@@ -897,6 +926,7 @@ sys.exit(0 if len(good) == 3 else 73)
                 " && (time() - EnteredCurrentStatus) > 1200 )",
                 "on_exit_hold = (ExitBySignal == True) || (ExitCode != 0 && ExitCode != 73)",
                 "output = log/job.$(Cluster).$(Process).output",
+                "stream_output = True",
                 "error = log/job.$(Cluster).$(Process).error",
         ):
             self.assertIn(directive + "\n", cpu)
