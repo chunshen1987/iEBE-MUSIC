@@ -104,7 +104,9 @@ same `.log`, `.output`, and `.error` suffixes in both modes.
 [HTCondor submit-file reference](https://htcondor.readthedocs.io/en/25.0/man-pages/condor_submit.html)
 
 Both modes request the specified number of CPUs and default to 4 GB of
-host RAM per CPU. Use `-mem` to set the total host RAM per slot. Each
+host RAM per CPU and 4 GB of disk per slot. Use `-mem` to set the total
+host RAM per slot and, in the standalone generator, `-disk` to set the
+disk request per slot in GB. Each
 slot uses the same checkpoint directory and returns a combined
 `RESULTS_<process>.h5`. The standalone generator defaults to event ID
 0 and base seed 0. With `-n 4` and `-nev 2`, the submit file queues event

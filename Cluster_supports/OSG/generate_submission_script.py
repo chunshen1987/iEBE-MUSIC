@@ -70,7 +70,8 @@ def write_submission_script(folder,
                             first_event,
                             bins=None,
                             *,
-                            gpu=False):
+                            gpu=False,
+                            disk=4):
     events = n_hydro if bins is None else "$(n_events)"
     arguments = (f"{submit_file_argument(parameter_file)} $(first_event) "
                  f"{events} {n_threads} {seed}")
@@ -91,7 +92,7 @@ JobBatchName = iEBEMUSIC_{job_name}
 
 request_cpus = {n_threads}
 request_memory = {memory} GB
-request_disk = 4 GB
+request_disk = {disk} GB
 """)
         if gpu:
             submit.write("request_gpus = 1\ngpus_minimum_capability = 7.0\n")
@@ -238,11 +239,13 @@ def write_campaign(folder,
                    gpu=False,
                    job_name="test",
                    memory_per_job=None,
+                   disk_per_job=4,
                    hydro_threads=0):
     """Write a container submit file and launcher for the staged parameters.
 
     bins holds the centrality bin of every minimum-bias job, or None.
     hydro_threads > 0 overlaps each event's transport with the next hydro.
+    disk_per_job is the disk request of every job in GB.
     """
     from utilities.job_generation import write_bin_parameters
 
@@ -269,7 +272,8 @@ def write_campaign(folder,
                             memory,
                             first_event,
                             bins,
-                            gpu=gpu)
+                            gpu=gpu,
+                            disk=disk_per_job)
 
 
 def generate_jobs(args):
@@ -318,6 +322,7 @@ def generate_jobs(args):
                        gpu=args.gpu,
                        job_name=args.job_name,
                        memory_per_job=args.memory_per_job,
+                       disk_per_job=args.disk_per_job,
                        hydro_threads=(args.hydro_threads
                                       if args.pipeline_hydro else 0))
     print(f"Generated {args.n_jobs} jobs in {destination}")
@@ -411,6 +416,12 @@ def main():
         type=int,
         help='memory per job in GB (defaults to 4 per thread)'
     )
+    parser.add_argument('-disk',
+                        '--disk_per_job',
+                        metavar='',
+                        type=int,
+                        default=4,
+                        help='disk request per job in GB')
 
     if len(sys.argv) < 2:
         parser.print_help()
@@ -421,7 +432,7 @@ def main():
         args.singularity_image_path = resolve_osg_image(
             args.singularity_image_path)
         for option in ("n_jobs", "n_events_per_job", "n_threads",
-                       "memory_per_job", "hydro_threads"):
+                       "memory_per_job", "disk_per_job", "hydro_threads"):
             value = getattr(args, option)
             if value is not None and value < 1:
                 raise ValueError(f"--{option} must be positive")

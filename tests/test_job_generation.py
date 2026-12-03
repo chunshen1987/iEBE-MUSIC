@@ -1040,6 +1040,7 @@ sys.exit(0 if len(good) == 3 else 73)
         self.assertIn(f"container_image = osdf://{image}\n", cpu)
         self.assertNotIn("+SingularityImage", cpu)
         self.assertIn("request_memory = 8 GB", cpu)
+        self.assertIn("request_disk = 4 GB", cpu)
         self.assertNotIn("request_gpus", cpu)
         self.assertIn(
             f"arguments = \"'{self.parameters.name}' $(first_event) 3 2 0\"",
@@ -1063,6 +1064,8 @@ sys.exit(0 if len(good) == 3 else 73)
             "17",
             "-mem",
             "12",
+            "-disk",
+            "20",
             "-bayes",
             bayes,
             "-singularity",
@@ -1097,6 +1100,7 @@ sys.exit(0 if len(good) == 3 else 73)
                 "universe = container", f"container_image = osdf://{image}",
                 "request_gpus = 1", "gpus_minimum_capability = 7.0",
                 "JobBatchName = iEBEMUSIC_run", "request_memory = 12 GB",
+                "request_disk = 20 GB",
                 f"arguments = \"'{self.parameters.name}' $(first_event) 3 2 17 '{bayes.name}'\"",
                 f"transfer_input_files = {self.parameters.name}, {bayes.name}, "
                 "collect_job_results.py, measure_job_resources.py",
@@ -1104,7 +1108,6 @@ sys.exit(0 if len(good) == 3 else 73)
             self.assertIn(item, submit)
         for directive in (
                 '+JobDurationCategory = "Medium"',
-                "request_disk = 4 GB",
                 "max_idle = 1000",
                 "checkpoint_exit_code = 85",
                 "periodic_remove = (ExitCode == 73)",
