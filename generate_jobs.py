@@ -201,8 +201,13 @@ exec srun --cpus-per-task="$SLURM_CPUS_PER_TASK" python3 job_MPI_wrapper.py
 
 def generate_full_job_script(cluster_name, folder_name, database, initial_type,
                              n_hydro, ev0_id, n_transport, n_threads, para_dict,
-                             afterburner_type, launch_folder=None):
-    """Generate the driver invocation for a job."""
+                             afterburner_type, launch_folder=None,
+                             pipeline_hydro=False):
+    """Generate the driver invocation for a job.
+
+    With pipeline_hydro, the driver runs the initial state and hydro of the
+    next event while the current one is sampled and analyzed.
+    """
     launch_folder = launch_folder or folder_name
     control = para_dict.control_dict
     walltime = control.get("walltime", "100:00:00")
@@ -216,7 +221,7 @@ def generate_full_job_script(cluster_name, folder_name, database, initial_type,
         str(control["compute_polarization"]),
         str(control["compute_photon_emission"]), str(cluster_name == "osg"),
         quote(afterburner_type), quote(kompost_tag),
-    )
+    ) + (("--pipeline_hydro",) if pipeline_hydro else ())
     with open(path.join(folder_name, "submit_job.script"), "w") as script:
         write_script_header(cluster_name, script, n_threads,
                             path.basename(folder_name), walltime, launch_folder)
@@ -588,8 +593,16 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                            n_hydro_per_job, n_transport_per_hydro, n_threads,
                            para_dict, afterburner_type: str,
                            EOSType: int, EOSId: int, EOSFileName: str,
-                           debugFlag: bool, launch_folder):
-    """Create an event folder in the staging tree."""
+                           debugFlag: bool, launch_folder, hydro_threads=None):
+    """Create an event folder in the staging tree.
+
+    hydro_threads selects the pipelined workflow. The initial state, KoMPoST
+    and MUSIC then use hydro_threads OpenMP threads, and the stages that run
+    alongside them (photons and spin) use the remaining n_threads.
+    """
+    producer_threads = n_threads if hydro_threads is None else hydro_threads
+    consumer_threads = (n_threads if hydro_threads is None else n_threads
+                        - hydro_threads)
     relative_links = code_path == path.join(working_folder, "codes")
     event_folder = path.join(working_folder, 'event_%d' % event_id)
     param_folder = path.join(working_folder, 'model_parameters')
@@ -618,7 +631,8 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                                path.join(event_folder, "3dMCGlauber"),
                                ("3dMCGlb.e", "eps09", "tables"), relative_links)
         elif initial_condition_type in ("IPGlasma", "IPGlasma+KoMPoST"):
-            generate_script_ipglasma(event_folder, n_threads, event_id, logfile)
+            generate_script_ipglasma(event_folder, producer_threads, event_id,
+                                     logfile)
             mkdir(path.join(event_folder, 'ipglasma'))
             shutil.copyfile(path.join(param_folder, 'IPGlasma/input'),
                             path.join(event_folder, 'ipglasma/input'))
@@ -638,10 +652,12 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                              n_hydro_per_job, event_id_offset,
                              n_transport_per_hydro, n_threads, para_dict,
                              afterburner_type,
-                             path.join(launch_folder, path.basename(event_folder)))
+                             path.join(launch_folder,
+                                       path.basename(event_folder)),
+                             pipeline_hydro=hydro_threads is not None)
 
     if initial_condition_type == "IPGlasma+KoMPoST":
-        generate_script_kompost(event_folder, n_threads, logfile)
+        generate_script_kompost(event_folder, producer_threads, logfile)
         mkdir(path.join(event_folder, 'kompost'))
         shutil.copyfile(path.join(param_folder, 'KoMPoST/setup.ini'),
                         path.join(event_folder, 'kompost/setup.ini'))
@@ -650,7 +666,7 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                            ("EKT", "KoMPoST.exe"), relative_links)
 
     # MUSIC
-    generate_script_hydro(event_folder, n_threads, debugFlag)
+    generate_script_hydro(event_folder, producer_threads, debugFlag)
 
     shutil.copytree(path.join(code_path, 'MUSIC'),
                     path.join(event_folder, 'MUSIC'))
@@ -693,7 +709,7 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
 
     if para_dict.control_dict['compute_photon_emission']:
         # photon
-        generate_script_photon(event_folder, n_threads, logfile)
+        generate_script_photon(event_folder, consumer_threads, logfile)
         mkdir(path.join(event_folder, 'photonEmission_hydroInterface'))
         shutil.copyfile(
             path.join(param_folder, 'photonEmission_hydroInterface',
@@ -709,7 +725,7 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
     afterburner_nIter = para_dict.control_dict["afterburner_nIter"]
 
     if para_dict.control_dict['compute_polarization']:
-        generate_script_spinPol(event_folder, n_threads, logfile)
+        generate_script_spinPol(event_folder, consumer_threads, logfile)
 
     generate_script_afterburner(
         event_folder, HBT_flag, afterburner_nIter, logfile,
@@ -821,8 +837,12 @@ def campaign_inputs(args, parameter_file, bayes_file):
     options = ("cluster_name", "node_type", "n_jobs", "n_hydro_per_job",
                "n_transport_per_hydro", "n_threads", "job_process_id",
                "random_seed", "nocopy")
+    recorded = {name: getattr(args, name) for name in options}
+    if args.pipeline_hydro:
+        # Recorded only when used, so earlier campaigns can still be reused.
+        recorded.update(pipeline_hydro=True, hydro_threads=args.hydro_threads)
     return {
-        "options": {name: getattr(args, name) for name in options},
+        "options": recorded,
         "parameters": sha256(parameter_file.read_bytes()).hexdigest(),
         "bayesian_parameters": (sha256(bayes_file.read_bytes()).hexdigest()
                                 if bayes_file is not None else None),
@@ -917,6 +937,18 @@ def main():
                         type=int,
                         default=1,
                         help='number of threads used for each job')
+    parser.add_argument('--pipeline_hydro',
+                        action='store_true',
+                        help=('run the initial state and hydro of the next '
+                              'event while the current event is in iSS and '
+                              'transport; meant for MUSIC on a GPU'))
+    parser.add_argument('--hydro_threads',
+                        metavar='',
+                        type=int,
+                        default=1,
+                        help=('OpenMP threads for the initial state, KoMPoST '
+                              'and MUSIC with --pipeline_hydro; the transport '
+                              'workers use the other threads'))
     parser.add_argument('-par',
                         '--par_dict',
                         metavar='',
@@ -958,7 +990,8 @@ def main():
     if cluster_name == "nersc" and args.node_type.lower() not in ("cpu", ""):
         parser.error(f"Node type {args.node_type} is not available on NERSC; "
                      "native jobs use the CPU nodes of Perlmutter")
-    for option in ("n_jobs", "n_hydro_per_job", "n_transport_per_hydro", "n_threads"):
+    for option in ("n_jobs", "n_hydro_per_job", "n_transport_per_hydro",
+                   "n_threads", "hydro_threads"):
         if getattr(args, option) < 1:
             parser.error(f"--{option} must be positive")
     if args.job_process_id < 0:
@@ -967,9 +1000,12 @@ def main():
         parser.error("--random_seed must be -1 or nonnegative")
 
     destination = Path(path.abspath(args.working_folder_name))
-    n_threads = max(args.n_threads, args.n_transport_per_hydro)
+    hydro_threads = args.hydro_threads if args.pipeline_hydro else 0
+    n_threads = max(args.n_threads, args.n_transport_per_hydro + hydro_threads)
     if n_threads != args.n_threads:
-        print(f"Increasing thread count to {n_threads} to match transport workers")
+        print(
+            f"Increasing thread count to {n_threads} to match transport workers"
+            + (" and hydro threads" if hydro_threads else ""))
     args.cluster_name = cluster_name
     code_package_path = str(package_root)
     seed = args.random_seed
@@ -1085,7 +1121,8 @@ def generate_campaign(args, code_package_path, parameter_dict, seed, n_threads,
             working_folder_name, cluster_name, job, first_event,
             hydro_events, args.n_transport_per_hydro, n_threads, parameter_dict,
             afterburner_type, control["EOSType"], control["EOSId"],
-            control["EOSFileName"], control["debugFlag"], str(destination))
+            control["EOSFileName"], control["debugFlag"], str(destination),
+            args.hydro_threads if args.pipeline_hydro else None)
 
     # Keep the event plan for collection and later provenance checks.
     with (staging / "event_plan.tsv").open("w") as plan_file:

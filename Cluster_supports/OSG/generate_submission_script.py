@@ -125,7 +125,8 @@ queue first_event{"" if bins is None else ", n_events, centrality"} from (
         submit.write(")\n")
 
 
-def write_job_running_script(folder, has_bayes):
+def write_job_running_script(folder, has_bayes, hydro_threads=0):
+    """Write the launcher; hydro_threads > 0 selects the pipelined workflow."""
     filename = folder/"run_singularity.sh"
     script = filename.open("w")
     script.write("""#!/usr/bin/env bash
@@ -157,15 +158,33 @@ finish_resource_monitor() {
 trap finish_resource_monitor EXIT
 
 generator=/opt/iEBE-MUSIC/generate_jobs.py
+generator_help=$("$generator" --help)
 transport_flag=-n_transport
 # Older container images expose only the UrQMD-named flag.
-if [[ $("$generator" --help) != *--n_transport_per_hydro* ]]; then
+if [[ $generator_help != *--n_transport_per_hydro* ]]; then
     transport_flag=-n_urqmd
+fi
+""")
+    script.write(f"""
+# Threads for the next event's initial state and hydro, which run while this
+# event is in transport (0: run the events in sequence)
+hydroThreads={hydro_threads}
+""")
+    script.write("""nTransport=$nthreads
+pipeline=()
+if [ "$hydroThreads" -gt 0 ]; then
+    if [[ $generator_help == *--pipeline_hydro* ]]; then
+        nTransport=$((nthreads - hydroThreads))
+        pipeline=(--pipeline_hydro --hydro_threads "$hydroThreads")
+    else
+        echo "This container image cannot overlap hydro with transport;" \\
+             "running the events in sequence" >&2
+    fi
 fi
 
 args=(-w playground -c OSG -par "$parafile" -id "$processId"
-      -n_th "$nthreads" "$transport_flag" "$nthreads" -n_hydro "$nHydroEvents"
-      -seed "$seed" --nocopy --continueFlag)
+      -n_th "$nthreads" "$transport_flag" "$nTransport" -n_hydro "$nHydroEvents"
+      -seed "$seed" --nocopy --continueFlag "${pipeline[@]}")
 """)
     if has_bayes:
         script.write('args+=(-b "$6")\n')
@@ -218,10 +237,12 @@ def write_campaign(folder,
                    *,
                    gpu=False,
                    job_name="test",
-                   memory_per_job=None):
+                   memory_per_job=None,
+                   hydro_threads=0):
     """Write a container submit file and launcher for the staged parameters.
 
     bins holds the centrality bin of every minimum-bias job, or None.
+    hydro_threads > 0 overlaps each event's transport with the next hydro.
     """
     from utilities.job_generation import write_bin_parameters
 
@@ -234,7 +255,7 @@ def write_campaign(folder,
     shutil.copy2(Path(__file__).resolve().with_name(RESOURCE_MONITOR),
                  folder/RESOURCE_MONITOR)
     (folder/"log").mkdir()
-    write_job_running_script(folder, bayes_file is not None)
+    write_job_running_script(folder, bayes_file is not None, hydro_threads)
     memory = 4*n_threads if memory_per_job is None else memory_per_job
     write_submission_script(folder,
                             image,
@@ -296,7 +317,9 @@ def generate_jobs(args):
                                             args.n_events_per_job),
                        gpu=args.gpu,
                        job_name=args.job_name,
-                       memory_per_job=args.memory_per_job)
+                       memory_per_job=args.memory_per_job,
+                       hydro_threads=(args.hydro_threads
+                                      if args.pipeline_hydro else 0))
     print(f"Generated {args.n_jobs} jobs in {destination}")
     print(
         f"Submit with: cd {quote(str(destination))} && condor_submit {FILENAME}"
@@ -313,6 +336,18 @@ def main():
         action='store_true',
         default=False,
         help='request one GPU per job and set MUSIC GPU parameters')
+    parser.add_argument(
+        '--pipeline_hydro',
+        action='store_true',
+        help=('run the initial state and hydro of the next event while the '
+              'current event is in iSS and transport; meant for --gpu'))
+    parser.add_argument(
+        '--hydro_threads',
+        metavar='',
+        type=int,
+        default=1,
+        help=('threads for the initial state and hydro with --pipeline_hydro; '
+              'the transport workers use the other threads'))
     parser.add_argument('-w',
                         '--working_folder_name',
                         default='osg_gpu',
@@ -386,7 +421,7 @@ def main():
         args.singularity_image_path = resolve_osg_image(
             args.singularity_image_path)
         for option in ("n_jobs", "n_events_per_job", "n_threads",
-                       "memory_per_job"):
+                       "memory_per_job", "hydro_threads"):
             value = getattr(args, option)
             if value is not None and value < 1:
                 raise ValueError(f"--{option} must be positive")
@@ -394,6 +429,9 @@ def main():
             raise ValueError("--job_process_id must be nonnegative")
         if args.random_seed < 0:
             raise ValueError("--random_seed must be nonnegative")
+        if args.pipeline_hydro and args.n_threads <= args.hydro_threads:
+            raise ValueError("--pipeline_hydro needs more --n_threads than "
+                             "--hydro_threads to leave threads for transport")
         if "\n" in args.job_name or "\r" in args.job_name:
             raise ValueError("--job_name must be on one line")
         generate_jobs(args)

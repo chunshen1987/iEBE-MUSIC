@@ -305,8 +305,13 @@ def generate_event_folders(staging, destination, cluster, job,
                            image, launcher, parameter_file, bayes_file,
                            first_event, n_hydro, n_transport, n_threads, seed,
                            walltime, account, collector, use_cuda, gpu,
-                           campaign_id, keep_work, database=None):
-    """Stage the inputs and generate a launcher that publishes one archive."""
+                           campaign_id, keep_work, database=None,
+                           hydro_threads=0):
+    """Stage the inputs and generate a launcher that publishes one archive.
+
+    hydro_threads > 0 asks the launcher to overlap each event's transport
+    with the initial state and hydro of the next event.
+    """
     event_folder = staging / f"event_{job}"
     event_folder.mkdir()
     launch_folder = destination / event_folder.name
@@ -350,6 +355,9 @@ def generate_event_folders(staging, destination, cluster, job,
         write_script_header(cluster, script, n_threads, job, walltime,
                             str(launch_folder), account, gpu)
         script.write("\nset -e\n")
+        if hydro_threads:
+            # The container runtimes pass the environment to the launcher.
+            script.write(f"export IEBE_HYDRO_THREADS={hydro_threads}\n")
         if cluster != "wsugrid":
             script.write('cd -- "$(dirname -- "$0")"\n')
         script.write(f"""
@@ -478,6 +486,18 @@ def main():
     parser.add_argument('--gpu', action='store_true',
                         help=('request one GPU per simulation on Wayne State Grid, '
                               'NERSC or OSG and set MUSIC GPU parameters'))
+    parser.add_argument('--pipeline_hydro',
+                        action='store_true',
+                        help=('run the initial state and hydro of the next '
+                              'event while the current event is in iSS and '
+                              'transport; meant for --gpu'))
+    parser.add_argument('--hydro_threads',
+                        metavar='',
+                        type=int,
+                        default=1,
+                        help=('threads for the initial state and hydro with '
+                              '--pipeline_hydro; the transport workers use '
+                              'the other threads'))
     parser.add_argument('-n',
                         '--n_jobs',
                         metavar='',
@@ -564,9 +584,13 @@ def main():
     osg_gpu = args.gpu and cluster == "osg"
     if osg_gpu and args.executeScript:
         parser.error("OSG GPU jobs use the built-in launcher for checkpoint and result transfer")
-    for option in ("n_jobs", "n_hydro_per_job", "n_threads"):
+    for option in ("n_jobs", "n_hydro_per_job", "n_threads", "hydro_threads"):
         if getattr(args, option) < 1:
             parser.error(f"--{option} must be positive")
+    hydro_threads = args.hydro_threads if args.pipeline_hydro else 0
+    if hydro_threads and args.n_threads <= hydro_threads:
+        parser.error("--pipeline_hydro needs more --n_threads than "
+                     "--hydro_threads to leave threads for transport")
     if args.job_process_id < 0:
         parser.error("--job_process_id must be nonnegative")
     if args.random_seed < -1:
@@ -643,13 +667,14 @@ def main():
                                args.job_process_id,
                                bins,
                                gpu=True,
-                               job_name=destination.name)
+                               job_name=destination.name,
+                               hydro_threads=hydro_threads)
             else:
                 walltime = parameters.control_dict["walltime"]
                 bind_gpu = args.gpu or parameters.music_dict.get(
                     "gpu_backend", 0) == 3
-                n_transport = args.n_threads
-                if args.node_type.lower() == "knl":
+                n_transport = args.n_threads - hydro_threads
+                if args.node_type.lower() == "knl" and not hydro_threads:
                     n_transport = max(1, args.n_threads // 4)
                 campaign_id = token_hex(6)
                 # the collector does not copy saved initial-state folders
@@ -668,7 +693,7 @@ def main():
                                            args.n_threads, seed,
                                            walltime, account, collector,
                                            bind_gpu, args.gpu, campaign_id,
-                                           keep_work, database)
+                                           keep_work, database, hydro_threads)
                 generate_batch_scripts(staging, destination, cluster, args,
                                        package_root, walltime, account)
         if osg_gpu:
