@@ -21,6 +21,8 @@ RUN python3 -m pip install --no-cache-dir cmake==3.31.6 \
     && /opt/iebe-python/bin/python -m pip install --no-cache-dir numpy h5py scipy
 
 ARG IEBE_MUSIC_REF
+# Optional full commit SHA of IEBE_MUSIC_REF to build
+ARG IEBE_MUSIC_COMMIT
 # Native code for Volta to Blackwell, and PTX for newer GPUs (needs CUDA 12.8 or 12.9)
 ARG CUDAARCHS="70-real;75-real;80-real;86-real;89-real;90-real;100-real;120"
 WORKDIR /opt/iEBE-MUSIC
@@ -28,6 +30,11 @@ WORKDIR /opt/iEBE-MUSIC
 RUN git config --global http.version HTTP/1.1 \
     && test -n "${IEBE_MUSIC_REF}" \
     && git clone --depth=1 --branch "${IEBE_MUSIC_REF}" https://github.com/chunshen1987/iEBE-MUSIC . \
+    && if [ -n "${IEBE_MUSIC_COMMIT}" ] && [ "$(git rev-parse HEAD)" != "${IEBE_MUSIC_COMMIT}" ]; then \
+           git fetch --depth=1 origin "${IEBE_MUSIC_COMMIT}" \
+           && git checkout --quiet --detach FETCH_HEAD; \
+       fi \
+    && { [ -z "${IEBE_MUSIC_COMMIT}" ] || [ "$(git rev-parse HEAD)" = "${IEBE_MUSIC_COMMIT}" ]; } \
     && cd codes \
     && ./get_code_packages.sh
 

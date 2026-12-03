@@ -5,9 +5,11 @@ FROM opensciencegrid/software-base:23-el9-release AS builder
 RUN --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh bash /tmp/osg_build.sh install_builder
 
 ARG IEBE_MUSIC_REF
+# Optional full commit SHA of IEBE_MUSIC_REF to build
+ARG IEBE_MUSIC_COMMIT
 WORKDIR /opt/iEBE-MUSIC
 RUN --mount=from=source_cache,target=/source-cache --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh \
-    bash /tmp/osg_build.sh fetch_sources "${IEBE_MUSIC_REF}"
+    bash /tmp/osg_build.sh fetch_sources "${IEBE_MUSIC_REF}" "${IEBE_MUSIC_COMMIT}"
 RUN --mount=from=source_cache,target=/source-cache cd codes && ./compile_code_packages.sh
 
 # Only MUSIC needs CUDA. Recompile it with nvcc available.

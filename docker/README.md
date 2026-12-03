@@ -97,19 +97,24 @@ docker run --rm -it --gpus all \
 
 Local builds require
 `--build-arg IEBE_MUSIC_REF=<branch-or-tag>`.
-GitHub Actions builds the branch or tag that triggered the run.
+GitHub Actions builds the branch or tag that triggered the run. Branch builds
+also pass the full commit SHA as `IEBE_MUSIC_COMMIT`, so the image holds the
+pushed commit even if the branch has moved on. Set it locally to build a
+specific commit of the branch.
 
 ### Published tags
 
-Each published branch or release ref has two variant tags. The release OSG
-image also gets the unprefixed release tag for existing workflows. The earlier
+Each published branch or release ref has two variant tags. Each branch build
+is also tagged with the first seven digits of its commit, which later pushes
+do not move. The release OSG image also gets the unprefixed release tag for
+existing workflows. The earlier
 CPU-only tags on Docker Hub (`osg-CPU-*`, `ubuntu-CPU-*`, and release tags
 `osg-<tag>` and `ubuntu-<tag>`) are no longer updated.
 
 | Dockerfile | Branch tag | Release tag |
 | --- | --- | --- |
-| `Dockerfile_osg_cuda` | `osg-cuda-<branch>` | `osg-cuda-<tag>`, `<tag>` |
-| `Dockerfile_ubuntu_cuda` | `ubuntu-cuda-<branch>` | `ubuntu-cuda-<tag>` |
+| `Dockerfile_osg_cuda` | `osg-cuda-<branch>`, `osg-cuda-<branch>-<commit>` | `osg-cuda-<tag>`, `<tag>` |
+| `Dockerfile_ubuntu_cuda` | `ubuntu-cuda-<branch>`, `ubuntu-cuda-<branch>-<commit>` | `ubuntu-cuda-<tag>` |
 
 ### Delete unused Docker images
 

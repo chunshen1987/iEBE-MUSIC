@@ -35,6 +35,18 @@ install_cuda() {
     ldconfig
 }
 
+# Build the given commit, which a newer push to the branch may have superseded.
+checkout_commit() {
+    if [[ -z "$1" ]]; then
+        return
+    fi
+    if [[ $(git rev-parse HEAD) != "$1" ]]; then
+        git fetch --depth=1 origin "$1"
+        git checkout --quiet --detach FETCH_HEAD
+    fi
+    test "$(git rev-parse HEAD)" = "$1"
+}
+
 fetch_sources() {
     git config --global http.version HTTP/1.1
     if [[ -d /source-cache/github ]]; then
@@ -43,6 +55,7 @@ fetch_sources() {
     fi
     test -n "$1"
     git clone --depth=1 --branch "$1" https://github.com/chunshen1987/iEBE-MUSIC .
+    checkout_commit "${2:-}"
     (cd codes && ./get_code_packages.sh)
 }
 

@@ -28,7 +28,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v2
 
-      - name: Derive the image tag from the branch name
+      - name: Derive the image tags from the branch name and commit
         id: tag
         env:
           BRANCH: ${{ github.ref_name }}
@@ -37,6 +37,7 @@ jobs:
           # Branch names such as user/topic are rewritten to user-topic.
           suffix=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9_.-' '-')
           echo "suffix=${suffix:0:100}" >> "$GITHUB_OUTPUT"
+          echo "commit=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Log into Docker Hub
         uses: docker/login-action@28218f9b04b4f3f62068d7b6ce6ca5b26e35336c
@@ -53,8 +54,11 @@ jobs:
           push: true
           build-args: |
             IEBE_MUSIC_REF=${{ github.ref_name }}
+            IEBE_MUSIC_COMMIT=${{ github.sha }}
+          # The branch tag follows the latest push; the commit tag stays fixed.
           tags: |
             ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ steps.tag.outputs.suffix }}
+            ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ steps.tag.outputs.suffix }}-${{ steps.tag.outputs.commit }}
 
       - name: Image digest
         run: echo ${{ steps.docker_build.outputs.digest }}
