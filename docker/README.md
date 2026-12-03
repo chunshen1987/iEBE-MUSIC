@@ -56,8 +56,11 @@ shorter list, such as `80;90`, builds faster. If you override
 No GPU or NVIDIA driver is needed to run MUSIC on the CPU.
 
 ```bash
-docker run --rm -it chunshen1987/iebe-music:osg-cuda-devGPU
+docker run --rm -it chunshen1987/iebe-music:osg-cuda-devGPU-<commit>
 ```
+
+Replace `<commit>` with the first seven digits of a pushed commit; see
+[Published tags](#published-tags).
 
 ### Run on a GPU
 
@@ -104,17 +107,19 @@ specific commit of the branch.
 
 ### Published tags
 
-Each published branch or release ref has two variant tags. Each branch build
-is also tagged with the first seven digits of its commit, which later pushes
-do not move. The release OSG image also gets the unprefixed release tag for
-existing workflows. The earlier
+Each published branch or release ref has two variant tags. Branch builds are
+tagged with the branch name followed by the first seven digits of the pushed
+commit, as in `osg-cuda-devGPU-<commit>`. Tags on Docker Hub are immutable,
+so every push publishes new tags. The `<variant>-<branch>` tags from builds
+before 2026-12-03 remain but are no longer updated. The release OSG image also
+gets the unprefixed release tag for existing workflows. The earlier
 CPU-only tags on Docker Hub (`osg-CPU-*`, `ubuntu-CPU-*`, and release tags
 `osg-<tag>` and `ubuntu-<tag>`) are no longer updated.
 
 | Dockerfile | Branch tag | Release tag |
 | --- | --- | --- |
-| `Dockerfile_osg_cuda` | `osg-cuda-<branch>`, `osg-cuda-<branch>-<commit>` | `osg-cuda-<tag>`, `<tag>` |
-| `Dockerfile_ubuntu_cuda` | `ubuntu-cuda-<branch>`, `ubuntu-cuda-<branch>-<commit>` | `ubuntu-cuda-<tag>` |
+| `Dockerfile_osg_cuda` | `osg-cuda-<branch>-<commit>` | `osg-cuda-<tag>`, `<tag>` |
+| `Dockerfile_ubuntu_cuda` | `ubuntu-cuda-<branch>-<commit>` | `ubuntu-cuda-<tag>` |
 
 ### Delete unused Docker images
 
@@ -125,6 +130,6 @@ CPU-only tags on Docker Hub (`osg-CPU-*`, `ubuntu-CPU-*`, and release tags
 Use the following command to create a singularity image (sif) from the
 docker image,
 
-    singularity pull docker://chunshen1987/iebe-music:osg-cuda-devGPU
+    singularity pull docker://chunshen1987/iebe-music:osg-cuda-devGPU-<commit>
 
-To run the singularity image, `singularity run iebe-music_osg-cuda-devGPU.sif`
+To run the singularity image, `singularity run iebe-music_osg-cuda-devGPU-<commit>.sif`

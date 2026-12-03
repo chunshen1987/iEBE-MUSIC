@@ -55,9 +55,9 @@ jobs:
           build-args: |
             IEBE_MUSIC_REF=${{ github.ref_name }}
             IEBE_MUSIC_COMMIT=${{ github.sha }}
-          # The branch tag follows the latest push; the commit tag stays fixed.
+          # Docker Hub tags are immutable, so each push gets a new commit tag
+          # instead of updating a branch tag.
           tags: |
-            ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ steps.tag.outputs.suffix }}
             ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ steps.tag.outputs.suffix }}-${{ steps.tag.outputs.commit }}
 
       - name: Image digest

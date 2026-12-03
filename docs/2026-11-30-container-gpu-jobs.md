@@ -23,7 +23,7 @@ python3 generate_singularity_jobs.py -c wsugrid --gpu \
     -par parameters.py -singularity /path/to/iebe-music-cuda.sif -w wsu_gpu
 
 python3 generate_singularity_jobs.py -c nersc --gpu --account YOUR_GPU_PROJECT \
-    -par parameters.py -singularity chunshen1987/iebe-music:ubuntu-cuda-devGPU \
+    -par parameters.py -singularity chunshen1987/iebe-music:ubuntu-cuda-devGPU-<commit> \
     -n 4 -n_th 16 -w nersc_gpu
 
 python3 generate_singularity_jobs.py -c osg --gpu \
@@ -51,7 +51,7 @@ image_dir="/ospool/${ap}/data/${USER}/images"
 image_name=iebe-music-cuda-v1.sif
 mkdir -p "$image_dir" "$HOME/tmp"
 
-cuda_tag=osg-cuda-devGPU  # Set this to your published CUDA tag.
+cuda_tag=osg-cuda-devGPU-<commit>  # Set this to your published CUDA tag.
 TMPDIR="$HOME/tmp" APPTAINER_TMPDIR="$HOME/tmp" APPTAINER_CACHEDIR="$HOME/tmp" \
     apptainer pull "$image_dir/$image_name" "docker://chunshen1987/iebe-music:$cuda_tag"
 ```
