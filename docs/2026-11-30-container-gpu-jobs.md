@@ -156,6 +156,10 @@ seed. [Seed handling](2026-12-01-job-generation-and-driver-audit.md#fixes)
   The local suite passed 72 tests and 58 subtests. The compile-script
   test hit the sandbox restriction on the macOS CPU-count query and
   passed separately with a stub for `sysctl -n hw.ncpu`.
+- Replaced the Perlmutter generator's two Python 3.9-only
+  `str.removeprefix` calls with a shared prefix check and slice. Local
+  generator tests verified `docker://`, `docker:`, and bare image
+  references. Python 3.8 was unavailable for a live interpreter check.
 - Generated a three-slot OSG submit description with two hydro events per
   slot. A stub simulation exercised exit 85, restoration of a completed
   event and the active checkpoint, and collection of both HDF5 event groups.

@@ -261,13 +261,21 @@ exec bash submit_job.script
     script.close()
 
 
+def shifter_image_name(image):
+    """Strip an optional Docker transport prefix from a Shifter image."""
+    for prefix in ("docker://", "docker:"):
+        if image.startswith(prefix):
+            return image[len(prefix):]
+    return image
+
+
 def generate_nersc_mpi_job_script(folder_name, queueName, n_nodes, nTasks,
                                   n_threads, walltime, singularityImage,
                                   account, launch_folder, gpu_tasks_per_node=None):
     """This function generates job script for NERSC"""
     working_folder = folder_name
 
-    singularityImage = singularityImage.removeprefix("docker://").removeprefix("docker:")
+    singularityImage = shifter_image_name(singularityImage)
     resources = "#SBATCH -C cpu"
     run = ('srun -n "$SLURM_NTASKS" --cpus-per-task="$SLURM_CPUS_PER_TASK" ')
     collector_runtime = ""
@@ -649,7 +657,7 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     elif cluster == "nersc" and args.gpu:
-        registry_image = image.removeprefix("docker://").removeprefix("docker:")
+        registry_image = shifter_image_name(image)
         if (not registry_image or registry_image.startswith(("/", "."))
                 or registry_image.endswith(".sif") or "://" in registry_image
                 or any(char.isspace() for char in registry_image)):

@@ -933,6 +933,7 @@ sys.exit(0 if len(good) == 3 else 73)
             with self.subTest(jobs=jobs, cpus=cpus, qos=qos):
                 self.work = self.directory/f"gpu-{jobs}-{cpus}-{qos}"
                 options = ["--node_type", qos] if qos else []
+                image = "example/iebe:cuda" if qos == "regular" else "docker:example/iebe:cuda"
                 result = self.generate("-c",
                                        "nersc",
                                        "--gpu",
@@ -941,7 +942,7 @@ sys.exit(0 if len(good) == 3 else 73)
                                        "-n_th",
                                        cpus,
                                        "-singularity",
-                                       "docker:example/iebe:cuda",
+                                       image,
                                        *options,
                                        container=True)
                 if expected is None:
@@ -951,6 +952,7 @@ sys.exit(0 if len(good) == 3 else 73)
                 else:
                     self.assert_exit(result, 0)
                     text = (self.work/"submit_MPI_jobs.script").read_text()
+                    self.assertIn("#SBATCH --image=docker:example/iebe:cuda\n", text)
                     self.assertIn(f"#SBATCH --qos={expected}\n", text)
                     self.assertIn(f"#SBATCH --cpus-per-task={cpus}\n", text)
 
