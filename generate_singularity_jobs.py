@@ -31,6 +31,10 @@ default_account_list = {
     "csd3": "iris-ip012-CPU",
 }
 
+PERLMUTTER_GPU_CPUS = 128  # Slurm counts both hardware threads per core.
+PERLMUTTER_GPUS = 4
+PERLMUTTER_SHARED_CPUS_PER_GPU = 32
+
 
 def account_line(account):
     """This function returns the #SBATCH line for the account (none if the
@@ -263,14 +267,37 @@ def generate_nersc_mpi_job_script(folder_name, queueName, n_nodes, nTasks,
     """This function generates job script for NERSC"""
     working_folder = folder_name
 
-    if queueName not in ["regular", "shared"]:
-        queueName = "regular"
     singularityImage = singularityImage.removeprefix("docker://").removeprefix("docker:")
     resources = "#SBATCH -C cpu"
+    run = ('srun -n "$SLURM_NTASKS" --cpus-per-task="$SLURM_CPUS_PER_TASK" ')
+    collector_runtime = ""
     if gpu_tasks_per_node is not None:
+        shared = n_nodes == 1 and nTasks <= 2 and n_threads <= PERLMUTTER_SHARED_CPUS_PER_GPU
+        if queueName == "shared" and not shared:
+            raise ValueError(
+                "Perlmutter shared GPU jobs require one or two jobs "
+                "on one node with at most 32 CPUs per job")
+        if queueName not in ("regular", "shared"):
+            queueName = "shared" if shared else "regular"
         resources = ("#SBATCH -C gpu\n#SBATCH --gpus-per-task=1\n"
                      f"#SBATCH --ntasks-per-node={gpu_tasks_per_node}\n"
                      "#SBATCH --module=gpu")
+        task = """job="event_${SLURM_PROCID:?SLURM_PROCID is required}"
+cd -- "$job" || exit $?
+status=0
+bash submit_job.script || status=$?
+if [ "$status" -ne 0 ]; then
+    echo "$job failed with status $status"
+fi
+exit "$status"
+"""
+        run += ("--mpi=none --gpus-per-task=1 --cpu-bind=threads "
+                "--kill-on-bad-exit=0 --wait=0 bash -c " + quote(task))
+        collector_runtime = "shifter --module=none"
+    else:
+        if queueName not in ("regular", "shared"):
+            queueName = "regular"
+        run += "python3 job_MPI_wrapper.py"
 
     script = open(path.join(working_folder, "submit_MPI_jobs.script"), "w")
     script.write("""#!/bin/bash -l
@@ -294,10 +321,11 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 """.format(singularityImage, queueName, n_nodes, nTasks, walltime, n_threads,
            account_line(account), quote(launch_folder), resources))
     # srun does not inherit the CPUs per task from sbatch in all Slurm versions
-    script.write(mpi_run_and_collect(
-        "srun -n $SLURM_NTASKS --cpus-per-task=\"$SLURM_CPUS_PER_TASK\" "
-        "python3 job_MPI_wrapper.py",
-        "collect_events_singularity.sh", "$SCRATCH/RESULTS"))
+    script.write(
+        mpi_run_and_collect(run,
+                            "collect_events_singularity.sh",
+                            "$SCRATCH/RESULTS",
+                            runtime=collector_runtime))
     script.close()
 
 
@@ -477,12 +505,13 @@ def main():
                         type=str,
                         default='local',
                         help='name of the cluster')
-    parser.add_argument('--node_type',
-                        metavar='',
-                        type=str,
-                        default='SKX',
-                        help=('node type or partition (work on stampede2, '
-                              'Anvil, CSD3, and Roihu)'))
+    parser.add_argument(
+        '--node_type',
+        metavar='',
+        type=str,
+        default='SKX',
+        help=('node type or partition (work on stampede2, '
+              'Anvil, CSD3, and Roihu; regular/shared QoS on NERSC)'))
     parser.add_argument('--gpu', action='store_true',
                         help=('request one GPU per simulation on Wayne State Grid, '
                               'NERSC or OSG and set MUSIC GPU parameters'))
@@ -619,6 +648,13 @@ def main():
             validate_campaign_filenames(parameter_file, bayes_file)
         except ValueError as error:
             parser.error(str(error))
+    elif cluster == "nersc" and args.gpu:
+        registry_image = image.removeprefix("docker://").removeprefix("docker:")
+        if (not registry_image or registry_image.startswith(("/", "."))
+                or registry_image.endswith(".sif") or "://" in registry_image
+                or any(char.isspace() for char in registry_image)):
+            parser.error("Perlmutter GPU jobs need a Shifter image reference "
+                         "such as docker:owner/image:tag")
     elif cluster != "nersc" and "://" not in image:
         image = path.abspath(image)
         if not path.isfile(image):
@@ -715,6 +751,9 @@ def main():
     if cluster == "roihu":
         submission = destination / "submit_jobArr.script"
         print("Submit with: sbatch " + quote(str(submission)))
+    elif cluster == "nersc" and args.gpu:
+        print("Submit with: sbatch "
+              + quote(str(destination/"submit_MPI_jobs.script")))
 
 
 def generate_batch_scripts(staging, destination, cluster_name, args,
@@ -727,8 +766,10 @@ def generate_batch_scripts(staging, destination, cluster_name, args,
     if cluster_name in ("nersc", "stampede2", "anvil"):
         cluster_folder = {"nersc": "NERSC", "stampede2": "Stampede2",
                           "anvil": "Anvil"}[cluster_name]
-        shutil.copy2(root / "Cluster_supports" / cluster_folder /
-                     "job_MPI_wrapper.py", staging)
+        if cluster_name != "nersc" or not args.gpu:
+            shutil.copy2(
+                root/"Cluster_supports"/cluster_folder/"job_MPI_wrapper.py",
+                staging)
         for tool in ("collect_events_singularity.sh", "combine_multiple_hdf5.py",
                      "snapshot_results.py"):
             shutil.copy2(root / "utilities" / tool, staging)
@@ -746,15 +787,15 @@ def generate_batch_scripts(staging, destination, cluster_name, args,
             working_folder_name, node_type, n_nodes, n_jobs, tasks_per_node,
             n_threads, wallTime, account, launch_folder)
     elif cluster_name == "nersc":
-        n_nodes, tasks_per_node = mpi_layout(n_jobs, n_threads,
-                                            128 if args.gpu else 256)
+        n_nodes, tasks_per_node = mpi_layout(
+            n_jobs, n_threads, PERLMUTTER_GPU_CPUS if args.gpu else 256)
         if args.gpu:
-            tasks_per_node = min(tasks_per_node, 4)
-            n_nodes = (n_jobs + tasks_per_node - 1)//tasks_per_node
-        generate_nersc_mpi_job_script(
-            working_folder_name, node_type, n_nodes, n_jobs, n_threads,
-            wallTime, args.singularity, account, launch_folder,
-            tasks_per_node if args.gpu else None)
+            tasks_per_node = min(tasks_per_node, PERLMUTTER_GPUS)
+            n_nodes = (n_jobs + tasks_per_node - 1) // tasks_per_node
+        generate_nersc_mpi_job_script(working_folder_name, node_type, n_nodes,
+                                      n_jobs, n_threads, wallTime,
+                                      args.singularity, account, launch_folder,
+                                      tasks_per_node if args.gpu else None)
     elif cluster_name == "csd3":
         generate_csd3_job_array_script(
             working_folder_name, node_type, n_jobs, n_threads, wallTime,

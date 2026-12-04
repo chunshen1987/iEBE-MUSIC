@@ -13,7 +13,7 @@ the settings reach MUSIC unchanged. The original input files stay intact.
 | Site | Request | Submission |
 | --- | --- | --- |
 | Wayne State Grid (`-c wsugrid`) | GPU QoS, one GPU, and the `v100` constraint. The job loads Apptainer and launches the simulation with `--nv`. | Submit each `event_*/submit_job.script` with `sbatch` or use `submit_all_jobs.sh <campaign>`. |
-| NERSC (`-c nersc`) | Perlmutter GPU nodes, one A100 per MPI task and up to four tasks per node, subject to CPU capacity. Shifter loads its `gpu` module. | Submit `submit_MPI_jobs.script` with `sbatch`. Pass the project with `--account`. |
+| NERSC (`-c nersc`) | Perlmutter GPU nodes, one A100 per Slurm task and up to four tasks per node, subject to CPU capacity. Shifter loads its `gpu` module. | Submit `submit_MPI_jobs.script` with `sbatch`. Pass the GPU project with `--account`. |
 | OSG (`-c osg`) | HTCondor container universe with one GPU and minimum compute capability 7.0. HTCondor starts the container and exposes the assigned GPU. | From the campaign directory, run `condor_submit singularity.submit`. |
 
 [Wayne State GPU container guide](https://services.wayne.edu/TDClient/277/Portal/KB/Article/20378/How-to-use-CUDA-containers) · [NERSC Perlmutter GPU requests](https://docs.nersc.gov/systems/perlmutter/running-jobs/) · [NERSC Shifter modules](https://docs.nersc.gov/development/containers/shifter/how-to-use/) · [OSPool GPU jobs](https://portal.osg-htc.org/documentation/htc_workloads/specific_resource/gpu-jobs/)
@@ -21,10 +21,6 @@ the settings reach MUSIC unchanged. The original input files stay intact.
 ```bash
 python3 generate_singularity_jobs.py -c wsugrid --gpu \
     -par parameters.py -singularity /path/to/iebe-music-cuda.sif -w wsu_gpu
-
-python3 generate_singularity_jobs.py -c nersc --gpu --account YOUR_GPU_PROJECT \
-    -par parameters.py -singularity chunshen1987/iebe-music:ubuntu-cuda-devGPU-<commit> \
-    -n 4 -n_th 16 -w nersc_gpu
 
 python3 generate_singularity_jobs.py -c osg --gpu \
     -par parameters.py -singularity osdf:///ospool/ap40/data/USERNAME/images/iebe-music-cuda-v1.sif \
@@ -36,6 +32,37 @@ Each slot receives its starting event ID and hydro event count. The built-in
 wrapper stages event artifacts for HTCondor's exit-85 checkpoint transfer,
 restores them before simulation on restart, and returns a combined
 `RESULTS_<process>.h5` on success. [HTCondor submit-file reference](https://htcondor.readthedocs.io/en/25.0/man-pages/condor_submit.html)
+
+## Generate Perlmutter GPU jobs
+
+From the checkout on Perlmutter, set the image to your published CUDA tag
+and supply your project's GPU allocation account.
+[NERSC job requirements](https://docs.nersc.gov/systems/perlmutter/running-jobs/) · [NERSC Shifter](https://docs.nersc.gov/development/containers/shifter/how-to-use/)
+
+```bash
+image=docker:chunshen1987/iebe-music:ubuntu-cuda-devGPU-COMMIT
+shifterimg pull "$image"
+python3 generate_singularity_jobs.py -c nersc --gpu --account YOUR_GPU_PROJECT \
+    -par parameters.py -singularity "$image" \
+    -n 4 -n_hydro 10 -n_th 16 -seed 17 -w nersc_gpu
+sbatch nersc_gpu/submit_MPI_jobs.script
+```
+
+The generator assigns one simulation to each Slurm task. It packs up to
+four tasks and 128 logical CPUs per node. It uses `shared` for one- or
+two-task jobs that fit 32 logical CPUs per GPU, and otherwise uses
+`regular`. Pass `--node_type regular` to request a whole node for a small
+job, or `--node_type shared` to check the shared limits explicitly. Set
+the Slurm time request with `control_dict['walltime']` in the parameter
+file. [Perlmutter architecture](https://docs.nersc.gov/systems/perlmutter/architecture/) · [NERSC queue limits](https://docs.nersc.gov/jobs/policy/#perlmutter-gpu)
+
+The `srun` step binds each task to one GPU and uses its logical CPU
+allocation for threaded work. Each task enters its generated event
+directory by Slurm task ID. The tasks run independently, so a failed
+simulation leaves the other tasks running. The batch script uses the
+image's Python environment to save finished results under
+`$SCRATCH/RESULTS`. Resubmitting the batch uses the existing event outputs.
+[Slurm step options](https://slurm.schedmd.com/srun.html) · [NERSC affinity](https://docs.nersc.gov/jobs/affinity/)
 
 ## Stage a container in OSDF
 
@@ -122,7 +149,13 @@ seed. [Seed handling](2026-12-01-job-generation-and-driver-audit.md#fixes)
 - Generated and syntax-checked Wayne State and NERSC GPU submission scripts.
   A stub `sbatch` verified that the Wayne State bulk submit tool honors the
   GPU QoS in the script. A five-job NERSC campaign requested two nodes,
-  five tasks, and one GPU per task.
+  five tasks, and one GPU per task. Tests checked the shared QoS CPU and
+  GPU boundaries and the explicit whole-node override. A two-task run
+  with stand-ins for Slurm and Shifter propagated exit 73, saved the
+  completed task's HDF5 data, and collected both tasks' data on retry.
+  The local suite passed 72 tests and 58 subtests. The compile-script
+  test hit the sandbox restriction on the macOS CPU-count query and
+  passed separately with a stub for `sysctl -n hw.ncpu`.
 - Generated a three-slot OSG submit description with two hydro events per
   slot. A stub simulation exercised exit 85, restoration of a completed
   event and the active checkpoint, and collection of both HDF5 event groups.

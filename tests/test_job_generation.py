@@ -900,6 +900,7 @@ sys.exit(0 if len(good) == 3 else 73)
         submit = self.work / "submit_MPI_jobs.script"
         text = submit.read_text()
         for line in ("#SBATCH -C gpu", "#SBATCH --module=gpu",
+                     "#SBATCH --qos=regular",
                      "#SBATCH --gpus-per-task=1", "#SBATCH --nodes=2",
                      "#SBATCH --ntasks=5", "#SBATCH --ntasks-per-node=4",
                      "#SBATCH --image=docker:example/iebe:cuda",
@@ -907,6 +908,8 @@ sys.exit(0 if len(good) == 3 else 73)
             self.assertIn(line, text)
         self.assertIn("shifter ./run_singularity.sh",
                       (self.work / "event_0/submit_job.script").read_text())
+        self.assertNotIn("job_MPI_wrapper.py", text)
+        self.assertIn("--gpus-per-task=1 --cpu-bind=threads", text)
         music = run_path(str(self.work/"event_0"
                              /self.parameters.name))["music_dict"]
         self.assertEqual(music, {"gpu_backend": 2, "gpu_float": 1})
@@ -917,6 +920,39 @@ sys.exit(0 if len(good) == 3 else 73)
         self.assert_exit(result, 2)
         self.assertIn("--gpu is supported on wsugrid, nersc, and osg", result.stderr)
         self.assertFalse(self.work.exists())
+
+    def test_perlmutter_gpu_qos_fits_shared_cpu_and_gpu_limits(self):
+        result = self.generate("-c", "nersc", "--gpu", container=True)
+        self.assert_exit(result, 2)
+        self.assertIn("need a Shifter image reference", result.stderr)
+        self.assertFalse(self.work.exists())
+        for jobs, cpus, qos, expected in (("2", "32", None, "shared"),
+                                          ("2", "33", None, "regular"),
+                                          ("1", "8", "regular", "regular"),
+                                          ("3", "8", "shared", None)):
+            with self.subTest(jobs=jobs, cpus=cpus, qos=qos):
+                self.work = self.directory/f"gpu-{jobs}-{cpus}-{qos}"
+                options = ["--node_type", qos] if qos else []
+                result = self.generate("-c",
+                                       "nersc",
+                                       "--gpu",
+                                       "-n",
+                                       jobs,
+                                       "-n_th",
+                                       cpus,
+                                       "-singularity",
+                                       "docker:example/iebe:cuda",
+                                       *options,
+                                       container=True)
+                if expected is None:
+                    self.assert_exit(result, 2)
+                    self.assertIn("shared GPU jobs require", result.stderr)
+                    self.assertFalse(self.work.exists())
+                else:
+                    self.assert_exit(result, 0)
+                    text = (self.work/"submit_MPI_jobs.script").read_text()
+                    self.assertIn(f"#SBATCH --qos={expected}\n", text)
+                    self.assertIn(f"#SBATCH --cpus-per-task={cpus}\n", text)
 
     def test_osg_gpu_campaign_preserves_event_ids_and_checkpoints(self):
         image = "/ospool/ap40/data/example/iebe-cuda-v1.sif"
@@ -1283,15 +1319,48 @@ sys.exit(max(abs(rank.poll()) for rank in ranks))
     def test_mpi_campaign_with_a_failed_job_saves_the_finished_events(self):
         self.collection_tools()
         self.mpi_stand_ins(2)
-        for container, cluster in ((False, "stampede2"), (False, "anvil"),
-                                   (True, "stampede2"), (True, "anvil"),
-                                   (True, "nersc")):
-            with self.subTest(container=container, cluster=cluster):
-                name = f"{cluster}_{container}"
-                self.work = self.directory / name
-                store = self.directory / "store/RESULTS"
-                self.assert_exit(self.generate("-c", cluster, "-n", "2",
-                                               container=container), 0)
+        for container, cluster, gpu in ((False, "stampede2",
+                                         False), (False, "anvil", False),
+                                        (True, "stampede2",
+                                         False), (True, "anvil", False),
+                                        (True, "nersc", False), (True, "nersc",
+                                                                 True)):
+            with self.subTest(container=container, cluster=cluster, gpu=gpu):
+                name = f"{cluster}_{container}" + ("_gpu" if gpu else "")
+                self.work = self.directory/name
+                store = self.directory/"store/RESULTS"
+                options = []
+                if gpu:
+                    options = [
+                        "--gpu", "-singularity", "docker:example/iebe:cuda"
+                    ]
+                    self.environment.update(SLURM_NTASKS="2",
+                                            SLURM_CPUS_PER_TASK="1")
+                    self.write(
+                        self.bin/"srun", """#!/bin/bash
+set -e
+[[ "$*" == *"--mpi=none --gpus-per-task=1 --cpu-bind=threads --kill-on-bad-exit=0 --wait=0 "* ]] || exit 9
+while [ "$1" != bash ]; do shift; done
+SLURM_PROCID=0 "$@" & first=$!
+SLURM_PROCID=1 "$@" & second=$!
+status=0
+wait "$first" || status=$?
+wait "$second" || status=$?
+exit "$status"
+""")
+                    shifter = self.bin/"shifter"
+                    self.write(
+                        shifter, '#!/bin/bash\n'
+                        'test "$1" = --module=none || exit 9\n'
+                        'shift\nexec "$@"\n')
+                    shifter.chmod(0o700)
+                self.assert_exit(
+                    self.generate("-c",
+                                  cluster,
+                                  "-n",
+                                  "2",
+                                  *options,
+                                  container=container), 0)
                 # Job 0 fails at once, while job 1 is still running.
                 result = ("RESULTS_$job.h5" if container else
                           "EVENT_RESULTS_$job/spvn_results_$job.h5")
