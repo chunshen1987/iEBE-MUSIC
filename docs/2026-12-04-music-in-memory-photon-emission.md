@@ -1,0 +1,157 @@
+# MUSIC in-memory photon emission
+
+## Scope
+
+MUSIC is now pinned at
+[`478ca98`](https://github.com/MUSIC-fluid/MUSIC/commit/478ca98a14199eacefc3c2d76625c86b02c4b143),
+up from `3925d49`. This revision can link `photonEmission_hydroInterface` and
+compute thermal photons and dileptons during the hydrodynamic evolution. This
+note covers the framework changes:
+
+- the package download and build
+- the Docker builds
+- the event driver and the job generator
+- the MUSIC and photon parameter dictionaries
+
+## Changes
+
+### Packages and build
+
+- `codes/get_code_packages.sh` pins MUSIC `478ca98`. It no longer downloads
+  `photonEmission_hydroInterface` as a separate package, so there is no
+  `photonEmission_hydroInterface_code/` and no `hydro_photonEmission.e`.
+- MUSIC's CMake still needs the photon sources at its own pinned revision
+  (`9ee6fd5841d2f1e442988fe486546ab4b3f7d8ae`, in
+  `MUSIC_code/cmake/PhotonEmission.cmake`). It runs `git archive` on them, so
+  they must be a Git repository. The download script reads that revision from
+  the MUSIC sources and clones that one commit into
+  `MUSIC_code/photonEmission_hydroInterface`, keeping `.git`. The photon
+  revision therefore follows the MUSIC pin, and iEBE-MUSIC keeps no separate
+  pin for it.
+- `codes/compile_code_packages.sh` builds MUSIC with `-Dphoton_emission=ON`
+  and `-DPHOTON_EMISSION_SOURCE_DIR=...` by default. Setting
+  `MUSIC_PHOTON_EMISSION=OFF` turns it off, and
+  `MUSIC_PHOTON_EMISSION_SOURCE_DIR` selects another photon repository. The
+  photon build needs GSL, HDF5, Git and `patch`, the same dependencies as the
+  standalone photon code before it. The script copies the rate tables from
+  `build/photon_emission_upstream/ph_rates` to `MUSIC_code/ph_rates`, because
+  the images delete the build folders.
+- The Docker files take `ARG MUSIC_PHOTON_EMISSION=ON`. Both publish workflows
+  pass `MUSIC_PHOTON_EMISSION=ON`. The OSG file declares the argument before
+  the first stage and again in `builder` and `cuda_builder`, because a build
+  argument does not carry over from one stage to the next. Its CUDA rebuild of
+  MUSIC passes the same photon options. Both runtime images drop the photon
+  Git clone after the build, keep `MUSIC_code/ph_rates`, and no longer check
+  `hydro_photonEmission.e`.
+
+### Workflow
+
+- `run_hydro.sh` removes any old `MUSIC/results/` before each run. After
+  `sweeper.sh`, it moves MUSIC's `results/` contents (the photon and dilepton
+  `*_Spvn*.dat` files) into `hydro_results`. The photon spectra now travel
+  with the hydro results to `EVENT_RESULTS_<id>/hydro_results_<id>/`.
+- `run_photon.sh`, the event-folder `photonEmission_hydroInterface/` and
+  `run_photon()` in the driver are gone. With `compute_photons`, the driver
+  accepts a MUSIC result only if it holds `*_Spvn*.dat` files, whether the
+  result is fresh or reused. A hydro result from a checkpoint without the
+  spectra is therefore run again, together with the stages that depend on it.
+  HDF5 packaging and `analysis_is_ready` read the spectra from
+  `hydro_results_<id>`. They also accept `photon_results_<id>` from
+  checkpoints written by the earlier separate photon stage. The packaged
+  dataset names are unchanged. `analysisKit/fetch_Qnch_from_hdf5.py` reads
+  `<channel>_Spvn_tot_ypTdiff.dat` and `Dilepton_QGPNLO_Spvn_eq_MInv.dat`,
+  and the new run writes both names.
+- With `--pipeline_hydro`, the photons now run with MUSIC on the
+  look-ahead (producer) threads, not on the consumer threads.
+- For photon jobs, `generate_jobs.py` links `MUSIC_code/ph_rates` into the
+  event's `MUSIC/` folder. It copies the `photon_dict` parameter file to
+  `MUSIC/photon_emission/parameters.dat`, which is the master value of
+  `emission_parameter_file`. A top-level `*.dat` file in `MUSIC/` would be
+  moved away by `sweeper.sh` after the first event of a job. Generation stops
+  with a clear message if MUSIC was built without the photon emission.
+
+### Parameters
+
+- `music_dict` lists every input of MUSIC `478ca98`, 189 entries. The 194
+  names MUSIC reads were taken from `read_in_parameters.cpp`, and the defaults
+  from MUSIC's own default-input writer (`MUSIChydro <missing file>`). Each
+  added entry has MUSIC's default value. Entries that already existed keep
+  their iEBE-MUSIC values. `output_evolution_every_N_y` was removed because
+  MUSIC no longer reads it (it uses the `x` step for `y`).
+- Eight inputs are comments rather than entries, because writing MUSIC's
+  default for them would change some runs:
+  - `Eta_grid_min` and `Eta_grid_max`: an explicit value replaces
+    `Eta_grid_size`.
+  - `face_reconstruction`: its default depends on `beastMode`.
+  - `bulk_viscosity_10_max_muB0p4` and `bulk_viscosity_10_max_muB0p2`: their
+    defaults follow from `bulk_viscosity_10_max`.
+  - `use_BQ_ratios`, `T_dependent_Bulk_to_S_ratio` and `epsilon_freeze`:
+    aliases of other inputs.
+- `compute_photon_emission` now sets `turn_on_EM_emission = 1` instead of
+  `output_evolution_data = 2`. A user `music_dict` with
+  `turn_on_EM_emission: 1` also switches `compute_photon_emission` on, as
+  `calculate_polarization` already does for spin
+  (`configure_photon_emission()`, called after `configure_polarization()`).
+- MUSIC's `EM_` inputs override the photon parameter file for the momentum
+  and mass grids, `norder`, `dileptonType`, `turn_on_muB`, viscosity, and the
+  switching temperatures. If a user file or a Bayesian parameter file sets one
+  of the old `photon_dict` names (`norder`, `np`, `T_sw_low`, ...), its value
+  is copied to the matching `EM_` setting. An `EM_` setting that the user's
+  `music_dict` sets itself takes precedence, with a warning.
+
+## Changes in results and defaults
+
+- Photons now come from MUSIC's grid rather than the evolution file. The
+  sampling strides are `emission_every_N_timesteps`, `_x`, `_y` and `_eta`,
+  default 1. The standalone integrator used the evolution file with its own
+  `dx`, `dy` and `dTau`. The published configs in `config/arXiv_2410.22160`
+  sampled the evolution every 2 cells in x and y and every 40 time steps.
+  Spectra from those configs will not match their published numbers bit for
+  bit. The upstream validation compares the two integrators on the same
+  samples: [MUSIC emission report](https://github.com/MUSIC-fluid/MUSIC/blob/478ca98a14199eacefc3c2d76625c86b02c4b143/doc/emission_streaming.md).
+  Those configs still set `output_evolution_data: 2`, which photons no longer
+  need. They were left unchanged.
+- For users who set nothing, the photon defaults change from the old master
+  `photon_dict` values to MUSIC's `EM_` defaults:
+
+  | Setting | Old master `photon_dict` | MUSIC `EM_` default |
+  | --- | --- | --- |
+  | Switching temperature | linear window, `T_sw_low` 0.1795 to `T_sw_high` 0.180 GeV | sharp switch, `EM_Rate_T_sw` 0.180 GeV |
+  | Dilepton rapidity window | [-0.5, 0.5] | [0, 1] |
+
+  The other shared defaults are equal. In boost-invariant runs a dilepton
+  window of unit width gives the same yield. In 3+1D runs the window
+  matters.
+- MUSIC writes the spectra only when the evolution completes. A run that
+  stops at `Total_evolution_time_tau` before freeze-out writes none, exits
+  with status 1, and the event fails.
+
+## Checks
+
+| Check | Result |
+| --- | --- |
+| `python3 -m pytest tests/` | 76 passed, 78 subtests |
+| New tests | Missing photon output fails the hydro stage. MUSIC's `results/` is collected into `hydro_results`. A checkpointed hydro result without spectra is run again. Legacy `photon_results_<id>` spectra are packaged. Job generation writes the `EM_` mapping, the `ph_rates` link and the parameter file, and `turn_on_EM_emission` switches the photons on. The compile script forwards `photon_emission` ON/OFF and stages `ph_rates`. The Docker files and workflows set the argument. |
+| Parameter equivalence | For all 68 user configs under `config/`, `music_input_mode_2` from the old and new master was parsed by MUSIC `478ca98`'s `read_in_parameters`. Its `[run]` section was the same apart from `emission_parameter_file`, which MUSIC does not use while the emission is off. `arXiv_2203.04685` (2 files) fails in both masters with the existing iSS output-format error. For the two `arXiv_2410.22160` photon configs, the new input adds `turn_on_EM_emission 1`, `EM_norder 6` and the 0.1795 to 0.180 GeV switch window from their `photon_dict`. |
+| Real-code workflow (macOS, Apple clang) | MUSIC `478ca98` built with `-Dphoton_emission=ON`. A generated `run_hydro.sh` ran it twice in one folder, as two events in one job. Inputs: master-generated input, 2D Gaussian IP-Glasma-format initial condition (41 × 41, 12 fm, peak 30 GeV/fm³), ideal-gas EoS, τ₀ = 0.4 fm/c. Both runs exited 0, and the photon and dilepton `*_Spvn*.dat` files landed in `hydro_results` next to the surface. `MUSIC/results` was removed, and the parameter file survived the second run. `photon_total_Spvn.dat` was byte-identical between the runs. `EM_norder 4` gave the expected 11 columns. |
+| Download and build | The photon-clone step of `get_code_packages.sh` fetched `9ee6fd5` from GitHub. MUSIC then configured (`Photon emission revision: 9ee6fd5...`), built and installed with the compile script's options. |
+
+## Not verified
+
+- No Docker image was built, and the CUDA build with the photon emission
+  was not compiled.
+- The full `compile_code_packages.sh` and the GitHub `BuildTest` workflow
+  were not run end to end. Only their MUSIC part and the stub tests ran.
+- No physics comparison of photon spectra between the old standalone path
+  and the in-memory path was made within iEBE-MUSIC. The upstream report
+  covers that.
+
+## Reproduction
+
+```bash
+cd codes && ./get_code_packages.sh && ./compile_code_packages.sh
+# without photons: MUSIC_PHOTON_EMISSION=OFF ./compile_code_packages.sh
+python3 -m pytest tests/
+```
+
+Docker: `--build-arg MUSIC_PHOTON_EMISSION=OFF` builds MUSIC without photons.

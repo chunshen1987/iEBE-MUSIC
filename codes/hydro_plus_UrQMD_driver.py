@@ -32,6 +32,8 @@ REQUIRED_ANALYSIS_FILES = (
     'particle_321_vndata_diff_y_-0.5_0.5.dat',
     'particle_2212_vndata_diff_y_-0.5_0.5.dat',
 )
+# MUSIC computes the thermal photon and dilepton spectra during the hydro
+# evolution, and run_hydro.sh collects them with the other MUSIC outputs.
 PHOTON_OUTPUT_PATTERN = '*_Spvn*.dat'
 SPIN_OUTPUT_PATTERNS = (
     "Smu_dpTdphi_*.dat", "Smu_phi_*.dat", "Smu_pT_*.dat", "Smu_y_*.dat",
@@ -183,6 +185,8 @@ def remove_particle_samples(final_results_folder, event_id):
 
 def discard_hydro_dependents(final_results_folder, event_id):
     """Remove results tied to hydro before replacing that event's hydro."""
+    # photon_results_<id> only exists in checkpoints of the separate photon
+    # stage that MUSIC's in-memory emission replaced.
     for stage in ("photon", "spin", "spvn"):
         shutil.rmtree(path.join(final_results_folder,
                                 f"{stage}_results_{event_id}"),
@@ -420,19 +424,29 @@ def stage_input_link(source, destination):
     destination.symlink_to(Path(source).resolve())
 
 
-def hydro_finished(folder, exit_status=None):
-    """Validate a fresh exit status or the completion record from a prior run."""
+def hydro_finished(folder, exit_status=None, compute_photons=False):
+    """Validate a fresh exit status or the completion record from a prior run.
+
+    With compute_photons, MUSIC must also have written the photon spectra.
+    """
     completed = (path.isfile(path.join(folder, STAGE_COMPLETE))
                  if exit_status is None else exit_status == 0)
     return (completed and hydro_surface_file(folder) is not None
-            and nonempty_file(path.join(folder, "music_input")))
+            and nonempty_file(path.join(folder, "music_input")) and
+            (not compute_photons or has_stage_output(Path(folder),
+                                                     (PHOTON_OUTPUT_PATTERN,))))
 
 
-def run_hydro_event(final_results_folder, event_id):
-    """Run MUSIC unless a complete result is already available."""
+def run_hydro_event(final_results_folder, event_id, compute_photons=False):
+    """Run MUSIC unless a complete result is already available.
+
+    A hydro result without photon spectra, e.g. from a checkpoint written
+    before the photons were computed in MUSIC, is run again when the photons
+    are needed.
+    """
     hydro_folder_name = f"hydro_results_{event_id}"
     results_folder = path.join(final_results_folder, hydro_folder_name)
-    if hydro_finished(results_folder):
+    if hydro_finished(results_folder, compute_photons=compute_photons):
         print(f"Reusing MUSIC results in {results_folder}", flush=True)
         return True, hydro_folder_name
 
@@ -442,7 +456,12 @@ def run_hydro_event(final_results_folder, event_id):
     shutil.rmtree(local_results, ignore_errors=True)
     print(f"[{time.asctime()}] Event {event_id}: playing MUSIC ...", flush=True)
     status = call(["bash", "./run_hydro.sh"])
-    success = hydro_finished(local_results, status)
+    success = hydro_finished(local_results, status, compute_photons)
+    if not success and status == 0 and compute_photons:
+        print(
+            f"MUSIC wrote no photon spectra ({PHOTON_OUTPUT_PATTERN}) "
+            f"in {local_results}",
+            flush=True)
     if success:
         Path(local_results, STAGE_COMPLETE).touch()
         shutil.move(local_results, results_folder)
@@ -480,35 +499,6 @@ def run_kompost(final_results_folder, event_id, output_tag):
     shutil.rmtree(results, ignore_errors=True)
     shutil.move(local_results, results)
     return output_file
-
-
-def run_photon(final_results_folder, event_id, hydro_folder_name):
-    """Reuse photon spectra or run radiation with staged MUSIC inputs."""
-    results = Path(final_results_folder, f"photon_results_{event_id}")
-    if ((results / STAGE_COMPLETE).is_file()
-            and has_stage_output(results, (PHOTON_OUTPUT_PATTERN,))):
-        return True
-
-    shutil.rmtree(results, ignore_errors=True)
-    hydro = Path(final_results_folder, hydro_folder_name)
-    evolution = hydro / "evolution_all_xyeta.dat"
-    if not nonempty_file(evolution):
-        print(f"Photon input missing or empty: {evolution}", flush=True)
-        return False
-
-    local_results = Path("photonEmission_hydroInterface", "results")
-    shutil.rmtree(local_results, ignore_errors=True)
-    local_results.mkdir()
-    stage_input_link(evolution, local_results / evolution.name)
-    shutil.copyfile(hydro / "music_input", local_results / "music_input")
-    print(f"[{time.asctime()}] Event {event_id}: run photon ...", flush=True)
-    if (call(["bash", "./run_photon.sh"]) != 0
-            or not has_stage_output(local_results, (PHOTON_OUTPUT_PATTERN,))):
-        return False
-    (local_results / evolution.name).unlink(missing_ok=True)
-    (local_results / STAGE_COMPLETE).touch()
-    shutil.move(local_results, results)
-    return True
 
 
 def hydro_surface_file(folder):
@@ -717,13 +707,19 @@ def analysis_is_ready(final_results_folder, event_id, para_dict):
             and not has_stage_output(raw_analysis, (HBT_OUTPUT_PATTERN,))):
         return False
     # Older packaging moved the photon and spin files into the raw
-    # analysis directory before writing the HDF5 file.
-    for enabled, stage, patterns in (
-            (para_dict["compute_photons"], "photon", (PHOTON_OUTPUT_PATTERN,)),
-            (para_dict["compute_polarization"], "spin", SPIN_OUTPUT_PATTERNS)):
-        if enabled and not (has_stage_output(raw_analysis, patterns)
-                            or has_stage_output(
-                                event / f"{stage}_results_{event_id}", patterns)):
+    # analysis directory before writing the HDF5 file. The photons are with
+    # the hydro results, or in photon_results_<id> from the earlier separate
+    # photon stage.
+    for enabled, folders, patterns in ((para_dict["compute_photons"],
+                                        (f"hydro_results_{event_id}",
+                                         f"photon_results_{event_id}"),
+                                        (PHOTON_OUTPUT_PATTERN,)),
+                                       (para_dict["compute_polarization"],
+                                        (f"spin_results_{event_id}",),
+                                        SPIN_OUTPUT_PATTERNS)):
+        if enabled and not (has_stage_output(raw_analysis, patterns) or any(
+                has_stage_output(event/folder, patterns)
+                for folder in folders)):
             return False
     return True
 
@@ -802,8 +798,12 @@ def zip_results_into_hdf5(final_results_folder, event_id, para_dict):
         name = kompost_output_name(para_dict['kompost_filename'])
         sources.append((event / f"kompost_results_{event_id}", [name]))
     if para_dict['compute_photons']:
-        sources.append((event / f"photon_results_{event_id}",
-                        [PHOTON_OUTPUT_PATTERN]))
+        # MUSIC writes the photon spectra with its other results. Events
+        # resumed from a checkpoint of the earlier separate photon stage have
+        # them in photon_results_<id>.
+        for folder in (f"hydro_results_{event_id}",
+                       f"photon_results_{event_id}"):
+            sources.append((event/folder, [PHOTON_OUTPUT_PATTERN]))
     if para_dict['compute_polarization']:
         sources.append((event / f"spin_results_{event_id}",
                         SPIN_OUTPUT_PATTERNS))
@@ -885,6 +885,7 @@ def remove_unwanted_outputs(final_results_folder, event_id, para_dict):
         remove_particle_samples(final_results_folder, event_id)
 
     if para_dict["compute_photons"]:
+        # only from checkpoints of the earlier separate photon stage
         photonfolder = path.join(final_results_folder,
                                  "photon_results_{}".format(event_id))
         shutil.rmtree(photonfolder, ignore_errors=True)
@@ -991,8 +992,8 @@ def prepare_event(para_dict_, event_id):
             return {**state, "status": "failed"}
         stage_input_link(kompost_output, "MUSIC/initial/epsilon-u-Hydro.dat")
 
-    hydro_success, hydro_folder_name = run_hydro_event(final_results_folder,
-                                                       event_id)
+    hydro_success, hydro_folder_name = run_hydro_event(
+        final_results_folder, event_id, para_dict_['compute_photons'])
     if not hydro_success:
         print("\U000026D4  {} did not finish properly, skipped.".format(
             hydro_folder_name),
@@ -1010,7 +1011,7 @@ def prepare_event(para_dict_, event_id):
 
 
 def finish_event(para_dict_, state, startTime):
-    """Run photons, iSS with the afterburner, the analysis and packaging.
+    """Run iSS with the afterburner, the analysis and packaging.
 
     Return "ok", "initial_failed" or "failed".
     """
@@ -1036,13 +1037,6 @@ def finish_event(para_dict_, state, startTime):
     hydro_folder_name = state["hydro"]
     if para_dict_["check_point_flag"]:
         checkPoint(startTime, CHECKPOINT_FILENAME, final_results_folder)
-
-    if para_dict_['compute_photons']:
-        if not run_photon(final_results_folder, event_id, hydro_folder_name):
-            print(f"Photon calculation failed for event {event_id}", flush=True)
-            return "failed"
-        if para_dict_["check_point_flag"]:
-            checkPoint(startTime, CHECKPOINT_FILENAME, final_results_folder)
 
     stage_toolkit_rapidity_shift(para_dict_, final_results_folder)
     n_transport = para_dict_['n_transport']

@@ -38,10 +38,13 @@ RUN git config --global http.version HTTP/1.1 \
     && cd codes \
     && ./get_code_packages.sh
 
+# MUSIC computes thermal photons and dileptons in memory unless this is OFF.
+ARG MUSIC_PHOTON_EMISSION=ON
 # CUDA 12.8's ptxas needs a larger stack for the MUSIC device kernels.
 RUN ulimit -s unlimited \
     && cd codes \
-    && CUDAARCHS="${CUDAARCHS}" ./compile_code_packages.sh
+    && CUDAARCHS="${CUDAARCHS}" MUSIC_PHOTON_EMISSION="${MUSIC_PHOTON_EMISSION}" \
+       ./compile_code_packages.sh
 
 RUN cd EOS_database \
     && bash download_EOSdatabase1D.sh \
@@ -68,6 +71,7 @@ RUN set -eu; \
     jam_xml=codes/iSS_code/build/_deps/iss_jam_pythia-src/share/Pythia8/xmldoc; \
     if [ -d "$jam_xml" ]; then cp -a --parents "$jam_xml" "$saved/"; fi; \
     find codes -mindepth 2 -maxdepth 2 -type d -name build -prune -exec rm -rf {} +; \
+    rm -rf codes/MUSIC_code/photonEmission_hydroInterface; \
     cp -a "$saved/codes/." codes/; \
     rm -rf "$saved"
 
@@ -96,7 +100,6 @@ RUN set -eu; \
     fi; \
     for binary in codes/3dMCGlauber_code/3dMCGlb.e codes/ipglasma_code/ipglasma \
         codes/kompost_code/KoMPoST.exe codes/MUSIC_code/MUSIChydro \
-        codes/photonEmission_hydroInterface_code/hydro_photonEmission.e \
         codes/iSS_code/iSS.e codes/hadronic_afterburner_toolkit_code/hadronic_afterburner_tools.e; do \
         libraries=$(ldd "$binary"); \
         if printf '%s\n' "$libraries" | grep -F 'not found'; then \

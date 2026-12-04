@@ -22,6 +22,11 @@ Both builds compile the framework in builder stages and copy the
 executables, Python environment, and data into a runtime stage. Both include
 the iSS afterburners and their runtime data.
 
+MUSIC is built with its in-memory thermal photon and dilepton emission
+(`MUSIC_PHOTON_EMISSION=ON`, the default and what GitHub Actions passes).
+Add `--build-arg MUSIC_PHOTON_EMISSION=OFF` to build MUSIC without it. Jobs
+with `compute_photon_emission` need the photon build.
+
 To supply a cached posterior-chain archive to any build, place
 `posterior_chains.tar.gz` at the root of a directory and add
 `--build-context source_cache=/path/to/cache`. Without a cached archive,

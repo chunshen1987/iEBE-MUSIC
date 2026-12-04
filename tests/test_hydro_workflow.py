@@ -60,7 +60,6 @@ class HydroWorkflowTests(TestCase):
             shutil.copyfile(filename, self.job / filename.name)
 
         for folder in ("MUSIC/initial", "3dMCGlauber", "kompost", "ipglasma",
-                       "photonEmission_hydroInterface",
                        "hadronic_afterburner_toolkit", "Trasport_ev_0/iSS",
                        "Trasport_ev_1/iSS"):
             (self.job / folder).mkdir(parents=True)
@@ -69,13 +68,7 @@ class HydroWorkflowTests(TestCase):
         for worker in range(2):
             self.write(f"Trasport_ev_{worker}/iSS/iSS_parameters.dat",
                        "randomSeed = 10\n")
-        self.executable("MUSIC/MUSIChydro", """
-test -s initial/strings.dat || test -s initial/epsilon-u-Hydro.dat || exit 9
-printf 'surface' > surface.dat
-printf 'start time' > music_input
-printf 'grid' > evolution_all_xyeta.dat
-echo 'MUSIC solver diagnostic'
-""")
+        self.executable("MUSIC/MUSIChydro", self.music())
         self.executable("MUSIC/sweeper.sh", """
 mkdir "$1"
 mv run.log "$1"
@@ -90,9 +83,21 @@ done
         generate_jobs.generate_script_hydro(str(self.job), 2, True)
         generate_jobs.generate_script_afterburner(str(self.job), False, 1, "")
         generate_jobs.generate_script_analyze_spvn(str(self.job), "")
-        generate_jobs.generate_script_photon(str(self.job), 2, "")
         generate_jobs.generate_script_kompost(str(self.job), 2, "")
         generate_jobs.generate_script_ipglasma(str(self.job), 2, 0, "")
+
+    @staticmethod
+    def music(photons=True, status=0):
+        """A MUSIC stand-in; like MUSIC, it writes the spectra to results/."""
+        emission = ("mkdir -p results\necho 1 > results/test_Spvn.dat\n"
+                    if photons else "")
+        failure = f"exit {status}\n" if status else ""
+        return f"""
+test -s initial/strings.dat || test -s initial/epsilon-u-Hydro.dat || exit 9
+printf 'surface' > surface.dat
+printf 'start time' > music_input
+echo 'MUSIC solver diagnostic'
+{emission}{failure}"""
 
     def write(self, name, content):
         filename = self.job / name
@@ -346,19 +351,55 @@ printf '1' > particle_samples.bin
 
     def test_photon_and_analysis_failures_do_not_publish_results(self):
         self.glauber()
-        executable = "photonEmission_hydroInterface/hydro_photonEmission.e"
-        self.executable(executable, "echo 1 > results/test_Spvn.dat\nexit 9")
+        hydro = self.event/"hydro_results_0"
+        # MUSIC must write the photon spectra when they are requested.
+        self.executable("MUSIC/MUSIChydro", self.music(photons=False))
+        result = self.submit(photons=True)
+        self.assert_exit(result, 73)
+        self.assertIn("MUSIC wrote no photon spectra", result.stdout)
+        self.assertFalse(hydro.exists())
+        self.assertFalse((self.job/"MUSIC/results").exists())
+        self.executable("MUSIC/MUSIChydro", self.music(status=9))
         self.assert_exit(self.submit(photons=True), 73)
-        self.assertFalse((self.event / "photon_results_0").exists())
-        self.executable(executable, "echo 1 > results/test_Spvn.dat")
+        self.assertFalse(hydro.exists())
+        # The spectra are collected with the other MUSIC outputs.
+        self.executable("MUSIC/MUSIChydro", self.music())
         self.analysis(status=9)
         self.assert_exit(self.submit(photons=True), 73)
         self.assertFalse((self.event / "spvn_results_0").exists())
-        self.executable(executable, "exit 9")
+        self.assertEqual((hydro/"test_Spvn.dat").read_text(), "1\n")
+        self.assertFalse((self.job/"MUSIC/results").exists())
+        self.assertFalse((self.event/"photon_results_0").exists())
+        self.executable("MUSIC/MUSIChydro", "exit 9")
         self.analysis()
         self.assert_exit(self.submit(photons=True), 0)
         with h5py.File(self.archive) as output:
             self.assertEqual(output["spvn_results_0/test_Spvn.dat"][()], 1)
+        self.assertFalse((hydro/"test_Spvn.dat").exists())
+
+    def test_hydro_without_photon_spectra_runs_again_for_photons(self):
+        self.glauber()
+        hydro = self.event/"hydro_results_0"
+        self.write(f"EVENT_RESULTS_0/hydro_results_0/{driver.STAGE_COMPLETE}",
+                   "")
+        self.write("EVENT_RESULTS_0/hydro_results_0/surface.dat", "old surface")
+        self.write("EVENT_RESULTS_0/hydro_results_0/music_input", "music input")
+        self.assert_exit(self.submit(photons=True), 0)
+        self.assertEqual((hydro/"surface.dat").read_text(), "surface")
+        with h5py.File(self.archive) as output:
+            self.assertEqual(output["spvn_results_0/test_Spvn.dat"][()], 1)
+
+    def test_legacy_photon_results_are_packaged(self):
+        self.glauber()
+        self.executable("MUSIC/MUSIChydro", "exit 9")
+        raw = "EVENT_RESULTS_0/spvn_results_0"
+        for name in driver.REQUIRED_ANALYSIS_FILES:
+            self.write(f"{raw}/{name}", "1 2\n")
+        self.write("EVENT_RESULTS_0/photon_results_0/old_Spvn.dat", "2\n")
+        self.assert_exit(self.submit(photons=True), 0)
+        with h5py.File(self.archive) as output:
+            self.assertEqual(output["spvn_results_0/old_Spvn.dat"][()], 2)
+        self.assertFalse((self.event/"photon_results_0").exists())
 
     def test_raw_analysis_is_packaged_without_rerunning_stages(self):
         raw = "EVENT_RESULTS_0/spvn_results_0"

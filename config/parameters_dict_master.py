@@ -270,10 +270,17 @@ kompost_dict = {
     },
 }
 
-# MUSIC
+# MUSIC: every input parameter of the pinned MUSIC (478ca98). The entries
+# not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
+# does not change a run. Inputs whose MUSIC default follows from another input
+# are left as comments: setting them here would fix that default.
 music_dict = {
     'echo_level': 1,  # control the mount of message output to screen
-    'beastMode': 0,
+    'beastMode': 0,  # adaptive grid and accelerated evolution (0: off)
+    'beastModeCoarsenTolerance': 0.01,  # tolerance for coarsening the grid
+    'beastModeMaxCoarsenFactor': 4,  # maximum coarsening factor of the grid
+    'vacuumSkipEnergy': -1,  # GeV/fm^3: skip the flux and viscous update
+    # where the stencil is below it (0: off; negative: the beastMode default)
     'mode': 2,  # MUSIC running mode 2: Evolution only.
     'Initial_profile': 9,  # type of initial condition 
     # 9: IPGlasma (full Tmunu),
@@ -287,10 +294,17 @@ music_dict = {
     #   -- 113: event-by-event TA TB version of 112 (arXiv:2203.15718)
     # 13: dynamical initialization (3dMCGlauber_dynamical)
     #   -- 131: 3dMCGlauber with zero nucleus thickness
+    'dynamicGridDetermination': 1,  # size the grid from the strings (13, 131)
+    'output_initial_density_profiles': 0,  # output the initial 3D densities
+    'initialize_with_entropy': 0,  # 0: initialize with energy density
+    # 1: initialize with entropy density
 
     # parameters for the eta profiles in entropy density and net baryon density
     # Initial_profile == 11, 111, 112, 113
     'Initial_participantList_Filename': 'initial/participants_event.dat',
+    'Initial_TA_Distribution_Filename': 'initial/initial_TA.dat',
+    'Initial_TB_Distribution_Filename': 'initial/initial_TB.dat',
+    'nucleon_width': 0.5,  # nucleon width for the participant profiles (fm)
     'ecm': 200.,  # collision energy
     'Eta_plateau_size':
         5.4,  # [-Eta_plateau_size/2, Eta_plateau_size/2] for entropy density
@@ -299,9 +313,14 @@ music_dict = {
     'yL_frac': 0.0,  # shifted source model only yL = yL_frac*y_CM
     'tilted_fraction':
         0.,  # fraction of tilted vs. shifted longitudinal profiles
+    'initial_eta_rhob_profile': 1,  # eta_s profile of the net baryon density
+    # 1: Gaussian, 2: Gaussians with a central plateau
     'eta_rhob_0': 1.5,  # peak position of the net baryon density
+    'eta_rhob_width': 1.0,  # Gaussian width (initial_eta_rhob_profile 1)
+    'eta_rhob_plateau_height': 0.5,  # relative central plateau height (2)
     'eta_rhob_width_1': 0.2,  # Gaussian width for |eta| > |eta_0|
     'eta_rhob_width_2': 1.0,  # Gaussian width for |eta| < |eta_0|
+    'eta_rhob_asym': 1.0,  # asymmetry of the net baryon density profile
     'omega_rhob': 0.,  # participant fraction in the net baryon density
 
     # parameters for Initial_profile == 13 or 131
@@ -310,19 +329,31 @@ music_dict = {
     'stringTransverseShiftFrac':
         0.0,  # control the shift of transverse coord as a function of eta for string
     'stringPreEqFlowFactor': 0.0,  # pre-Eq. flow factor
+    'string_dump_mode': 1,  # how the string energy is deposited
+    'string_source_tau_max': 10.,  # string sources later than this (fm/c)
+    # are deposited at this time
+    'string_tilt_update': 0,  # flag to update the tilt of the strings
+    'string_quench_factor': 0.,  # energy loss factor of the strings
+    'parton_quench_factor': 1.,  # energy loss factor of the partons
 
     # read in initial conditions from external file (Initial_profile == 9x)
     'Initial_Distribution_input_filename': 'initial/epsilon-u-Hydro.dat',
     's_factor': 1.000,  # normalization factor read in initial data file
     'preEqVisFactor': 1.0,  # additional scale factor for initial viscous tensor
+    # initial condition file for AMPT (Initial_profile == 30)
+    'Initial_Distribution_AMPT_filename': 'initial/initial_AMPT.dat',
     'Initial_time_tau_0':
         0.4,  # starting time of the hydrodynamic evolution (fm/c)
     'Delta_Tau': 0.005,  # time step to use in the evolution [fm/c]
+    'dtaudxRatio': 0.1,  # maximum Delta_Tau/Delta_x (CFL condition)
+    'reset_dtau_use_CFL_condition': 1,  # reduce Delta_Tau to the CFL limit
     'Total_evolution_time_tau':
         30.,  # the maximum allowed running evolution time (fm/c)
     'boost_invariant': 1,  # whether the simulation is boost-invariant 
     'Eta_grid_size': 14.0,  # spatial rapidity range
     # [-Eta_grid_size/2, Eta_grid_size/2 - delta_eta]
+    # 'Eta_grid_min', 'Eta_grid_max': an asymmetric eta_s range, which
+    # replaces Eta_grid_size (MUSIC default: -/+ Eta_grid_size/2)
     'Grid_size_in_eta':
         1,  # number of the grid points in spatial rapidity direction
     'X_grid_size_in_fm':
@@ -334,6 +365,14 @@ music_dict = {
     'Grid_size_in_x': 200,  # number of the grid points in x direction
     'Grid_size_in_y': 200,  # number of the grid points in y direction
     'gridPadding': 3,  # grid padding size in the transverse plane (fm)
+    'Runge_Kutta_order': 2,  # order of the Runge-Kutta time step (1 or 2)
+    'Minmod_Theta': 1.8,  # theta parameter in the min-mod like limiter
+    # 'face_reconstruction': what the KT face fluxes limit
+    # (0: tau T^{tau mu}, 1: e, n, u^mu; MUSIC default: 1 with beastMode > 0)
+    'gpu_backend': 0,  # 0: CPU, 1: device kernels on CPU, 2: Metal, 3: CUDA
+    'gpu_float': 0,  # 1: run the device kernels in float
+    'gpu_store_q': -1,  # 1: carry tau T^{tau mu} on the device
+    # (-1: the default of gpu_float)
     'EOS_to_use': 9,  # type of the equation of state
     # 0: ideal gas
     # 1: EOS-Q from azhydro
@@ -342,8 +381,16 @@ music_dict = {
     # 91: hotQCD EOS with SMASH
     # 14: neos_BQS lattice EoS at finite mu_B
     # 17: BEST lattice EoS at finite mu_B
+    'Include_QS_Yes_1_No_0': 0,  # propagate electric charge and strangeness
+    'use_rhoQS_to_rhoB_ratios': 0,  # fix n_Q and n_S as ratios of n_B
+    # (alias: use_BQ_ratios)
+    'ratio_q': 0.4,  # n_Q/n_B for use_rhoQS_to_rhoB_ratios
+    'ratio_s': 0.,  # n_S/n_B for use_rhoQS_to_rhoB_ratios
     # transport coefficients
     'quest_revert_strength': 1.0,  # the strength of the viscous regulation
+    'Du_from_ideal_EoM': 1,  # partial_tau u^i in dilute cells from the ideal
+    # equations of motion (1) or from a backward time difference (0)
+    'Du_from_ideal_EoM_e_dilute': 0.003,  # dilute cells for Du_from_ideal_EoM
     'FlagResumTransportCoeff': 0,  # switch to use resummed transport coeff.
     'FlagResetCausality': 0,
     'resumTransCoeffAlpha': 1.5,  # resummed transport coeff. control parameter
@@ -353,21 +400,90 @@ music_dict = {
     'Viscosity_Flag_Yes_1_No_0': 1,  # turn on viscosity in the evolution
     'Include_Shear_Visc_Yes_1_No_0': 1,  # include shear viscous effect
     'Shear_to_S_ratio': 0.12,  # value of \eta/s
+    'shear_relax_time_factor': 5.,  # tau_pi = factor*eta/(e + P)
     'T_dependent_Shear_to_S_ratio': 0,  # flag to use temperature dep. \eta/s(T)
+    # T_dependent_Shear_to_S_ratio == 2:
+    # eta/s = min + slope*(T - Tc)*(T/Tc)^curv, Tc = 0.154 GeV
+    'shear_viscosity_2_min': 0.08,
+    'shear_viscosity_2_slope': 1.,
+    'shear_viscosity_2_curv': 0.,
+    # T_dependent_Shear_to_S_ratio == 3: piecewise linear with a kink
+    'shear_viscosity_3_eta_over_s_T_kink_in_GeV': 0.16,
+    'shear_viscosity_3_eta_over_s_low_T_slope_in_GeV': 0.,
+    'shear_viscosity_3_eta_over_s_high_T_slope_in_GeV': 0.,
+    'shear_viscosity_3_eta_over_s_at_kink': 0.08,
     'muB_dependent_Shear_to_S_ratio':
         1,  # flag to use temperature dep. \eta/s(T, muB)
     'shear_muBf0p2':
         1.,  # piece-wise eta/s(muB) for muB_dependent_Shear_to_S_ratio == 7
     'shear_muBf0p4':
         1.,  # piece-wise eta/s(muB) for muB_dependent_Shear_to_S_ratio == 7
+    'shear_muBDep_alpha': 1.,  # parameters of the eta/s(muB) dependence
+    'shear_muBDep_slope': 1.,
+    'shear_muBDep_scale': 0.6,
     'Include_Bulk_Visc_Yes_1_No_0': 1,  # include bulk viscous effect
     'T_dependent_zeta_over_s': 7,  # parameterization of \zeta/s(T)
+    # (alias: T_dependent_Bulk_to_S_ratio)
+    'Bulk_relaxation_time_type': 0,  # parameterization of tau_Pi
+    'bulk_relax_time_factor': 1./14.55,  # tau_Pi factor
+    # T_dependent_zeta_over_s == 2
+    'bulk_viscosity_2_normalisation': 0.33,
+    'bulk_viscosity_2_width_in_GeV': 0.08,
+    'bulk_viscosity_2_peak_in_GeV': 0.18,
+    # T_dependent_zeta_over_s == 3
+    'bulk_viscosity_3_zeta_over_s_max': 0.1,
+    'bulk_viscosity_3_zeta_over_s_width_in_GeV': 0.05,
+    'bulk_viscosity_3_zeta_over_s_T_peak_in_GeV': 0.18,
+    'bulk_viscosity_3_zeta_over_s_lambda_asymm': 0.,
+    # T_dependent_zeta_over_s == 10
+    'bulk_viscosity_10_max': 0.,
+    # 'bulk_viscosity_10_max_muB0p4' (MUSIC default: bulk_viscosity_10_max)
+    # 'bulk_viscosity_10_max_muB0p2' (MUSIC default: the mean of
+    #     bulk_viscosity_10_max and bulk_viscosity_10_max_muB0p4)
+    'bulk_viscosity_10_width_high': 0.1,
+    'bulk_viscosity_10_width_low': 0.015,
+    'bulk_viscosity_10_T_peak': 0.17,
+    'bulk_viscosity_10_T_peak_muBcurv': 0.,
     'Include_second_order_terms':
         1,  # include second order non-linear coupling terms
     'Include_vorticity_terms': 0,  # include vorticity coupling terms
     'Include_Rhob_Yes_1_No_0': 0,
     'turn_on_baryon_diffusion': 0,
     'kappa_coefficient': 0.4,
+    'store_hydro_info_in_memory': 0,  # keep the evolution in memory
+
+    # thermal photons and dileptons computed in memory during the evolution
+    # (needs MUSIC built with photon_emission; compute_photon_emission in
+    # control_dict switches it on). The photon_dict below sets the rate tables
+    # and the temperature cuts; the EM_ settings take precedence over their
+    # counterparts there.
+    'turn_on_EM_emission': 0,  # set by compute_photon_emission
+    # the photon_dict parameter file, relative to the MUSIC folder; not a
+    # *.dat file in that folder, which sweeper.sh moves after every event
+    'emission_parameter_file': 'photon_emission/parameters.dat',
+    'emission_every_N_timesteps': 1,  # hydro steps per emission slice
+    'emission_every_N_x': 1,  # hydro cells per emission sample in x
+    'emission_every_N_y': 1,  # hydro cells per emission sample in y
+    'emission_every_N_eta': 1,  # hydro cells per emission sample in eta_s
+    'EM_Rate_T_sw': 0.180,  # QGP to hadron gas switching temperature (GeV)
+    'EM_Rate_T_sw_high': 0.,  # upper end of a linear switching window (GeV)
+    # (0: a sharp switch at EM_Rate_T_sw)
+    'EM_include_viscosity': 1,  # include viscous corrections to the rates
+    'EM_turn_on_muB': 1,  # include the baryon chemical potential in the rates
+    'EM_photon_q_i': 0.2,  # minimum p_T of photons and dileptons (GeV)
+    'EM_photon_q_f': 4.0,  # maximum p_T of photons and dileptons (GeV)
+    'EM_photon_y_i': 0.,  # minimum photon rapidity
+    'EM_photon_y_f': 0.,  # maximum photon rapidity
+    'EM_dilepton_mass_i': 1.0,  # minimum dilepton invariant mass (GeV)
+    'EM_dilepton_mass_f': 3.0,  # maximum dilepton invariant mass (GeV)
+    'EM_dilepton_y_i': 0.,  # minimum dilepton rapidity
+    'EM_dilepton_y_f': 1.,  # maximum dilepton rapidity
+    'EM_dileptonType': 0,  # 0: electrons, 1: muons
+    'EM_np': 20,  # number of p_T points
+    'EM_nphi': 40,  # number of azimuthal angle points
+    'EM_nrapidity': 1,  # number of photon rapidity points
+    'EM_nMInv': 11,  # number of dilepton invariant mass points
+    'EM_norder': 10,  # number of Fourier orders, including order zero
 
     # switches to output evolution information
     'output_hydro_debug_info': 0,  # flag to output debug information
@@ -377,9 +493,14 @@ music_dict = {
     'output_evolution_e_cut': 0.15,
     'output_evolution_ideal_only': 0,  # only ideal part of the evolution
     'outputBinaryEvolution': 1,  # output evolution file in binary format
+    'output_hydro_params_header': 0,  # header for output_evolution_data == 1
+    'output_outofequilibriumsize': 0,  # output inverse Reynolds numbers
+    'output_vorticity': 0,  # output the vorticity (set by
+    # compute_polarization)
+    'output_OAM_density_Evolution': 0,  # output the orbital angular momentum
     'output_evolution_every_N_eta': 1,  # output evolution file every Neta steps
     'output_evolution_every_N_x': 1,  # output evolution file every Nx steps
-    'output_evolution_every_N_y': 1,  # output evolution file every Ny steps
+    # (MUSIC uses the same step in y)
     'output_evolution_every_N_timesteps':
         10,  # output evolution every Ntime steps
 
@@ -398,6 +519,8 @@ music_dict = {
     'freeze_Ncell_eta_step': 1,
     'use_eps_for_freeze_out': 1,  # find freeze-out surface 
     # 0: use temperature, 1: use energy density
+    'T_freeze': 0.12,  # freeze-out temperature for use_eps_for_freeze_out 0
+    # 'epsilon_freeze': an alias of eps_switch, which takes precedence
     'N_freeze_out': 1,
     'eps_switch': 0.18,
     'eps_freeze_max': 0.18,
@@ -405,9 +528,42 @@ music_dict = {
     'epsFO_low': 0.05,
     'freeze_eps_flag': 0,  #0: use eps_freeze_max and eps_freeze_min
     #1: read eps_freeze from an external file
+    'freeze_list_filename': 'eps_freeze_list_s95p_v1.dat',  # freeze_eps_flag 1
+
+    # thermal spectra and observables (MUSIC modes 1, 3, 4, 13, 14)
+    'particle_spectrum_to_compute': 0,  # 0: all; otherwise this particle ID
+    'number_of_particles_to_include': 2,  # number of thermal particles
+    'max_pseudorapidity': 5.,  # spectra in (0, max_pseudorapidity)
+    'pseudo_steps': 51,  # number of (pseudo)rapidity points
+    'phi_steps': 48,  # number of azimuthal angle points
+    'min_pt': 0.,  # minimum p_T (GeV)
+    'max_pt': 3.,  # maximum p_T (GeV)
+    'pt_steps': 30,  # number of p_T points
+    'pseudofreeze': 1,  # spectra in equally spaced pseudorapidity
+    'Include_deltaf': 1,  # include the shear viscous delta f
+    'Include_deltaf_bulk': 0,  # include the bulk viscous delta f
+    'Include_deltaf_qmu': 0,  # include the baryon diffusion delta f
+    'deltaf_14moments': 0,  # delta f from the 14-moment approximation
+    'dNdy_y_min': -0.5,  # rapidity range of dN/dy
+    'dNdy_y_max': 0.5,
+    'dNdy_eta_min': -2.,  # pseudorapidity range of dN/deta
+    'dNdy_eta_max': 2.,
+    'dNdy_nrap': 30,  # number of (pseudo)rapidity bins
+    'dNdyptdpt_y_min': -0.5,  # rapidity range of the p_T spectra
+    'dNdyptdpt_y_max': 0.5,
+    'dNdyptdpt_eta_min': -0.5,  # pseudorapidity range of the p_T spectra
+    'dNdyptdpt_eta_max': 0.5,
 }
 
-# photon_emission
+# photon_emission: the parameter file of photonEmission_hydroInterface,
+# which MUSIC reads for its in-memory emission (emission_parameter_file).
+# MUSIC samples its own grid and sets hydro_flag, tau_start, tau_end,
+# turn_off_transverse_flow (0) and enable_polyakov_suppression (0). Its
+# music_dict EM_ settings replace np, nphi, nrapidity, nMInv, norder,
+# photon_q_i/f, photon_y_i/f, dilepton_mass_i/f, dilepton_y_i/f, dileptonType,
+# turn_on_muB, HydroinfoVisflag and T_sw_low/high. A value that a user file
+# or a parameter file sets for one of these here is passed on to the EM_
+# setting, unless music_dict of the user file sets that EM_ setting itself.
 photon_dict = {
     'hydro_flag': 2,  # read in mode for hydro medium
     # 0: read in hdf5 file
@@ -762,6 +918,32 @@ file_explicit_values = {}
 user_level_settings = {}
 
 
+# photon_dict parameters that MUSIC takes from its own EM_ settings
+photon_dict_music_keys = {
+    'np': 'EM_np',
+    'nphi': 'EM_nphi',
+    'nrapidity': 'EM_nrapidity',
+    'nMInv': 'EM_nMInv',
+    'norder': 'EM_norder',
+    'photon_q_i': 'EM_photon_q_i',
+    'photon_q_f': 'EM_photon_q_f',
+    'photon_y_i': 'EM_photon_y_i',
+    'photon_y_f': 'EM_photon_y_f',
+    'dilepton_mass_i': 'EM_dilepton_mass_i',
+    'dilepton_mass_f': 'EM_dilepton_mass_f',
+    'dilepton_y_i': 'EM_dilepton_y_i',
+    'dilepton_y_f': 'EM_dilepton_y_f',
+    'dileptonType': 'EM_dileptonType',
+    'turn_on_muB': 'EM_turn_on_muB',
+    'HydroinfoVisflag': 'EM_include_viscosity',
+    'T_sw_low': 'EM_Rate_T_sw',
+    'T_sw_high': 'EM_Rate_T_sw_high',
+}
+# the photon_dict parameters that the user file and the parameter file set
+# (set by update_parameters_dict and update_parameters_bayesian)
+explicit_photon_keys = set()
+
+
 def derived_settings(ipglasma, t_out):
     """The KoMPoST and MUSIC settings that follow from the IPGlasma output
     and from tOut of KoMPoST, as {(dictionary, section, key): value}"""
@@ -962,12 +1144,10 @@ def update_parameters_dict(par_dict_path, ran_seed):
         parameters_dict.iss_dict['hydro_mode'] = 2
 
     music_dict.update(parameters_dict.music_dict)
-    if 'compute_photon_emission' in parameters_dict.control_dict:
-        if parameters_dict.control_dict['compute_photon_emission']:
-            music_dict['output_evolution_data'] = 2
 
     if 'photon_dict' in dir(parameters_dict):
         photon_dict.update(parameters_dict.photon_dict)
+        explicit_photon_keys.update(parameters_dict.photon_dict)
 
     iss_dict.update(parameters_dict.iss_dict)
     iss_dict['randomSeed'] = ran_seed
@@ -1041,6 +1221,26 @@ def configure_polarization():
         control_dict['compute_polarization'] = True
         iss_dict['calculate_polarization'] = 1
         music_dict['output_vorticity'] = 1
+
+
+def configure_photon_emission():
+    """MUSIC computes the thermal photons and dileptons in memory during the
+    hydrodynamic evolution; the photon_dict settings that a user file or a
+    parameter file sets for its EM_ settings are passed on to them."""
+    if (control_dict['compute_photon_emission']
+            or music_dict['turn_on_EM_emission'] == 1):
+        control_dict['compute_photon_emission'] = True
+        music_dict['turn_on_EM_emission'] = 1
+    for key in sorted(explicit_photon_keys & set(photon_dict_music_keys)):
+        music_key = photon_dict_music_keys[key]
+        if music_key in user_parameter_keys:
+            if music_dict[music_key] != photon_dict[key]:
+                print("Warning: photon_dict {} = {} is replaced by music_dict "
+                      "{} = {}.".format(key, photon_dict[key], music_key,
+                                        music_dict[music_key]),
+                      file=sys.stderr)
+            continue
+        music_dict[music_key] = photon_dict[key]
 
 
 # IP-Glasma parameters in parameter files may use the names of IP-Glasma
@@ -1211,6 +1411,7 @@ def update_parameters_bayesian(bayes_file):
         if key in photon_dict.keys():
             photon_dict[key] = parameter_value(key, val, photon_dict[key],
                                                bayes_file)
+            explicit_photon_keys.add(key)
             paramApplied = True
 
         if key in iss_dict.keys():
@@ -1340,4 +1541,5 @@ if __name__ == "__main__":
     except ValueError as error:
         parser.error(str(error))
     configure_polarization()
+    configure_photon_emission()
     output_parameters_to_files(args.path)

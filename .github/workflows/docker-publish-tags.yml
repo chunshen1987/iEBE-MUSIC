@@ -42,6 +42,7 @@ jobs:
           push: true
           build-args: |
             IEBE_MUSIC_REF=${{ github.ref_name }}
+            MUSIC_PHOTON_EMISSION=ON
           tags: |
             ${{ env.IMAGE_NAME }}:${{ matrix.variant }}-${{ github.ref_name }}
             ${{ matrix.variant == 'osg-cuda' && format('{0}:{1}', env.IMAGE_NAME, github.ref_name) || '' }}

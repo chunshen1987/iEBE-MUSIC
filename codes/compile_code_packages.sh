@@ -63,6 +63,17 @@ echo -e "${Green}compile KoMPoST ... ${NC}"
 )
 
 # compile MUSIC
+# MUSIC_PHOTON_EMISSION=OFF builds MUSIC without the in-memory thermal photon
+# and dilepton emission (which needs HDF5, GSL, Git and patch).
+case "${MUSIC_PHOTON_EMISSION:-ON}" in
+    OFF|off|0|FALSE|false|NO|no) music_photon_emission=OFF ;;
+    *) music_photon_emission=ON ;;
+esac
+music_photon_options=(-Dphoton_emission="${music_photon_emission}")
+if [ "${music_photon_emission}" = "ON" ]; then
+    music_photon_source="${MUSIC_PHOTON_EMISSION_SOURCE_DIR:-$PWD/MUSIC_code/photonEmission_hydroInterface}"
+    music_photon_options+=("-DPHOTON_EMISSION_SOURCE_DIR=$(cd "${music_photon_source}" && pwd)")
+fi
 music_cmake_options=(-Dcuda=OFF)
 if command -v nvcc >/dev/null 2>&1; then
     # Docker builds typically have no visible GPU. An explicit list does not
@@ -80,35 +91,30 @@ if command -v nvcc >/dev/null 2>&1; then
     fi
     music_cmake_options=(-Dcuda=ON
                          "-DCMAKE_CUDA_ARCHITECTURES=${music_cuda_architectures}")
-    echo -e "${Green}compile MUSIC with CUDA (architectures: ${music_cuda_architectures}) ... ${NC}"
+    echo -e "${Green}compile MUSIC with CUDA (architectures: ${music_cuda_architectures}, photon emission: ${music_photon_emission}) ... ${NC}"
 else
-    echo -e "${Green}compile MUSIC ... ${NC}"
+    echo -e "${Green}compile MUSIC (photon emission: ${music_photon_emission}) ... ${NC}"
 fi
 (
     cd MUSIC_code
     rm -fr build
     mkdir -p build
     cd build
-    CC=${CCFlag} CXX=${CXXFlag} cmake .. -Dlink_with_lib=OFF "${music_cmake_options[@]}"
+    CC=${CCFlag} CXX=${CXXFlag} cmake .. -Dlink_with_lib=OFF "${music_cmake_options[@]}" \
+        "${music_photon_options[@]}"
     make -j${number_of_cores_to_compile}
     make install
+    # MUSIC reads the photon rate tables from ph_rates/ in its run folder.
+    # Stage them outside the build folder, which the images remove.
+    rm -fr ../ph_rates
+    if [ "${music_photon_emission}" = "ON" ]; then
+        cp -r photon_emission_upstream/ph_rates ..
+    fi
 )
 mkdir -p MUSIC
 cp MUSIC_code/example_inputfiles/IPGlasma_2D/music_input_mode_2 MUSIC/
 cp MUSIC_code/utilities/sweeper.sh MUSIC/
 (cd MUSIC; mkdir -p initial)
-
-# compile photonEmission_hydroInterface
-echo -e "${Green}compile photonEmission_hydroInterface ... ${NC}"
-(
-    cd photonEmission_hydroInterface_code
-    rm -fr build
-    mkdir -p build
-    cd build
-    CC=${CCFlag} CXX=${CXXFlag} cmake ..
-    make -j${number_of_cores_to_compile}
-    make install
-)
 
 # iSS resolves the transport and sampler dependencies during configuration.
 echo -e "${Green}compile iSS with UrQMD, SMASH, and microcanonical sampling (JAM: ${ISS_ENABLE_JAM:-ON}) ... ${NC}"

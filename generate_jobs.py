@@ -346,7 +346,7 @@ set -e -o pipefail
 cd MUSIC
 
 rm -fr *.dat
-rm -fr $results_folder
+rm -fr $results_folder results
 
 """.format(hydro_results_folder))
 
@@ -355,12 +355,27 @@ rm -fr $results_folder
 export OMP_NUM_THREADS={0:d}
 """.format(nthreads))
 
+    script.write("""
+# MUSIC writes the thermal photon and dilepton spectra to results/
+collect_emission() {
+    if [ -d results ]; then
+        shopt -s nullglob dotglob
+        local outputs=(results/*)
+        if [ ${#outputs[@]} -gt 0 ]; then
+            mv "${outputs[@]}" "$results_folder"/
+        fi
+        rmdir results
+    fi
+}
+""")
+
     if debugFlag:
         script.write("""
 # hydro evolution
 hydro_status=0
 ./MUSIChydro music_input_mode_2 2>&1 | tee run.log || hydro_status=$?
 ./sweeper.sh "$results_folder"
+collect_emission
 exit "$hydro_status"
 )
 """)
@@ -370,36 +385,10 @@ exit "$hydro_status"
 hydro_status=0
 ./MUSIChydro music_input_mode_2 > run.log 2>run.err || hydro_status=$?
 ./sweeper.sh "$results_folder"
+collect_emission
 exit "$hydro_status"
 )
 """)
-
-    script.close()
-
-
-def generate_script_photon(folder_name, nthreads, logfile):
-    """This function generates script for photon radiation"""
-
-    working_folder = folder_name
-
-    script = open(path.join(working_folder, "run_photon.sh"), "w")
-
-    script.write("""#!/bin/bash
-(
-set -e -o pipefail
-cd photonEmission_hydroInterface
-
-""")
-    if nthreads > 0:
-        script.write("""
-export OMP_NUM_THREADS={0:d}
-""".format(nthreads))
-
-    script.write("""
-# perform photon radiation
-./hydro_photonEmission.e 2>&1 {0}
-)
-""".format(logfile))
 
     script.close()
 
@@ -597,8 +586,9 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
     """Create an event folder in the staging tree.
 
     hydro_threads selects the pipelined workflow. The initial state, KoMPoST
-    and MUSIC then use hydro_threads OpenMP threads, and the stages that run
-    alongside them (photons and spin) use the remaining n_threads.
+    and MUSIC (with its in-memory photon emission) then use hydro_threads
+    OpenMP threads, and the spin stage that runs alongside them uses the
+    remaining n_threads.
     """
     producer_threads = n_threads if hydro_threads is None else hydro_threads
     consumer_threads = (n_threads if hydro_threads is None else n_threads
@@ -708,18 +698,24 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
                     path.join(event_folder, "MUSIC/EOS/bulk_1DGen.bin"))
 
     if para_dict.control_dict['compute_photon_emission']:
-        # photon
-        generate_script_photon(event_folder, consumer_threads, logfile)
-        mkdir(path.join(event_folder, 'photonEmission_hydroInterface'))
+        # MUSIC computes the photons in memory. It reads the photon parameter
+        # file and the rate tables in ph_rates/ from its run folder.
+        if not path.isdir(path.join(code_path, "MUSIC_code", "ph_rates")):
+            raise ValueError(
+                "compute_photon_emission needs MUSIC built with photon "
+                "emission (codes/MUSIC_code/ph_rates is missing)")
+        # Not a *.dat file in the MUSIC folder, which sweeper.sh moves
+        # into the results after each event.
+        emission_file = path.join(
+            event_folder, "MUSIC",
+            str(para_dict.music_dict['emission_parameter_file']))
+        makedirs(path.dirname(emission_file), exist_ok=True)
         shutil.copyfile(
             path.join(param_folder, 'photonEmission_hydroInterface',
-                      'parameters.dat'),
-            path.join(event_folder, 'photonEmission_hydroInterface',
-                      'parameters.dat'))
-        link_package_files(
-            path.join(code_path, "photonEmission_hydroInterface_code"),
-            path.join(event_folder, "photonEmission_hydroInterface"),
-            ("ph_rates", "hydro_photonEmission.e"), relative_links)
+                      'parameters.dat'), emission_file)
+        link_package_files(path.join(code_path, "MUSIC_code"),
+                           path.join(event_folder, "MUSIC"), ("ph_rates",),
+                           relative_links)
 
     HBT_flag = para_dict.hadronic_afterburner_toolkit_dict["analyze_HBT"] == 1
     afterburner_nIter = para_dict.control_dict["afterburner_nIter"]
@@ -1099,6 +1095,7 @@ def generate_campaign(args, code_package_path, parameter_dict, seed, n_threads,
     parameter_dict.set_derived_settings()
     parameter_dict.configure_afterburner()
     parameter_dict.configure_polarization()
+    parameter_dict.configure_photon_emission()
     plan = initial_condition_jobs(parameter_dict, args.job_process_id,
                                   args.n_jobs, args.n_hydro_per_job)
     if (initial_type not in ("IPGlasma", "IPGlasma+KoMPoST")

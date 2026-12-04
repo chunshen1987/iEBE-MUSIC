@@ -41,7 +41,8 @@ CPU work of a job. While iSS and the afterburner process event k, the job
 runs the initial state, KoMPoST, and MUSIC of event k+1, at most one event
 ahead. These look-ahead stages use :code:`--hydro_threads` OpenMP threads
 (default 1). MUSIC still runs its freeze-out surface search on the CPU.
-The other threads run the transport workers, photons, and spin.
+MUSIC also computes the optional thermal photons and dileptons during the
+hydrodynamic evolution. The other threads run the transport workers and spin.
 :code:`generate_jobs.py` raises :code:`-n_th` to at least
 :code:`-n_transport` plus :code:`--hydro_threads`. The container generators
 use :code:`-n_th` minus :code:`--hydro_threads` transport workers. The

@@ -307,6 +307,43 @@ class JobGenerationTests(TestCase):
                     self.assertIn(diagnostic, result.stderr)
                     self.assertFalse(self.work.exists())
 
+    def test_photons_are_computed_by_music(self):
+        original = self.parameters.read_text()
+        self.parameters.write_text(
+            original.replace(
+                "'walltime': '04:12:00'", "'walltime': '04:12:00', "
+                "'compute_photon_emission': True")
+            + "photon_dict = {'norder': 6, 'T_sw_low': 0.17}\n"
+            "music_dict = {'EM_Rate_T_sw_high': 0.18}\n")
+        # MUSIC built without photon emission has no rate tables.
+        result = self.generate()
+        self.assert_exit(result, 2)
+        self.assertIn("needs MUSIC built with photon emission", result.stderr)
+        self.assertFalse(self.work.exists())
+        self.write(self.package/"codes/MUSIC_code/ph_rates/rate.dat", "")
+        self.assert_exit(self.generate(), 0)
+        job = self.work/"event_0"
+        music = (job/"MUSIC/music_input_mode_2").read_text().splitlines()
+        for setting in (
+                "turn_on_EM_emission  1", "EM_norder  6", "EM_Rate_T_sw  0.17",
+                "EM_Rate_T_sw_high  0.18", "output_evolution_data  0",
+                "emission_parameter_file  photon_emission/parameters.dat"):
+            self.assertIn(setting, music)
+        self.assertTrue((job/"MUSIC/ph_rates/rate.dat").resolve().is_file())
+        photon = (job/"MUSIC/photon_emission/parameters.dat").read_text()
+        self.assertIn("norder = 6\n", photon)
+        self.assertFalse((job/"run_photon.sh").exists())
+        self.assertFalse((job/"photonEmission_hydroInterface").exists())
+        self.assertIn("collect_emission", (job/"run_hydro.sh").read_text())
+        # turn_on_EM_emission alone also requests the photons.
+        shutil.rmtree(self.work)
+        self.parameters.write_text(
+            original + "music_dict = {'turn_on_EM_emission': 1}\n")
+        self.assert_exit(self.generate(), 0)
+        script = (self.work/"event_0/submit_job.script").read_text()
+        # compute_polarization, then compute_photon_emission
+        self.assertIn('"$seed_add" False True ', script)
+
     def test_failed_replacement_keeps_existing_campaign(self):
         self.work.mkdir()
         (self.work / "original").write_text("keep")
@@ -1560,24 +1597,29 @@ exit "$status"
                              ["0", "1"])
 
     def test_compile_script_stops_at_the_first_failure(self):
-        packages = ("3dMCGlauber", "ipglasma", "kompost", "MUSIC",
-                    "photonEmission_hydroInterface", "iSS",
+        packages = ("3dMCGlauber", "ipglasma", "kompost", "MUSIC", "iSS",
                     "hadronic_afterburner_toolkit")
         codes = self.directory / "build"
         for name in packages:
             (codes / f"{name}_code").mkdir(parents=True)
+        # MUSIC builds the photon emission from this repository.
+        (codes/"MUSIC_code/photonEmission_hydroInterface").mkdir()
         shutil.copy2(ROOT / "codes/compile_code_packages.sh", codes)
         for name in ("MUSIC_code/example_inputfiles/IPGlasma_2D/music_input_mode_2",
                      "MUSIC_code/utilities/sweeper.sh",
                      "hadronic_afterburner_toolkit_code/parameters.dat",
                      "hadronic_afterburner_toolkit_code/ebe_scripts/x.cpp"):
             self.write(codes / name, "")
-        stub = ('#!/bin/bash\n'
-                'echo "$(basename "$0") $PWD" >> "$BUILD_LOG"\n'
-                'if [ "$(basename "$0")" = "$FAIL_TOOL" ] && '
-                '[[ "$PWD" == */"$FAIL_PACKAGE"_code* ]]; then exit 2; fi\n'
-                'while [ $# -gt 0 ]; do\n'
-                '    if [ "$1" = -o ]; then touch "$2"; fi\n    shift\ndone\n')
+        stub = (
+            '#!/bin/bash\n'
+            'echo "$(basename "$0") $PWD" >> "$BUILD_LOG"\n'
+            'if [ "$(basename "$0")" = "$FAIL_TOOL" ] && '
+            '[[ "$PWD" == */"$FAIL_PACKAGE"_code* ]]; then exit 2; fi\n'
+            # MUSIC's CMake extracts the photon rate tables.
+            'for arg in "$@"; do if [ "$arg" = -Dphoton_emission=ON ]; '
+            'then mkdir -p photon_emission_upstream/ph_rates; fi; done\n'
+            'while [ $# -gt 0 ]; do\n'
+            '    if [ "$1" = -o ]; then touch "$2"; fi\n    shift\ndone\n')
         for name in ("cmake", "make", "g++"):
             self.write(self.bin / name, stub)
             (self.bin / name).chmod(0o700)
@@ -1632,6 +1674,27 @@ exit "$status"
             self.assertIn('ARG CUDAARCHS="70-real;75-real;80-real;86-real;89-real;'
                           '90-real;100-real;120"\n',
                           (ROOT / f"docker/Dockerfile_{name}_cuda").read_text())
+        # MUSIC is built with the photon emission unless it is switched off.
+        for setting, expected in (("", "ON"), ("OFF", "OFF"), ("on", "ON")):
+            with self.subTest(photon_emission=setting):
+                self.environment["MUSIC_PHOTON_EMISSION"] = setting
+                self.assert_exit(build(), 0)
+                arguments = log.read_text().splitlines()
+                self.assertIn(f"-Dphoton_emission={expected}", arguments)
+                self.assertEqual(
+                    any(
+                        argument.startswith("-DPHOTON_EMISSION_SOURCE_DIR=/")
+                        and argument.endswith(
+                            "/MUSIC_code/photonEmission_hydroInterface")
+                        for argument in arguments), expected == "ON")
+                self.assertEqual((codes/"MUSIC_code/ph_rates").is_dir(),
+                                 expected == "ON")
+        for name in ("osg", "ubuntu"):
+            self.assertIn("ARG MUSIC_PHOTON_EMISSION=ON\n",
+                          (ROOT/f"docker/Dockerfile_{name}_cuda").read_text())
+        for name in ("docker-publish", "docker-publish-tags"):
+            self.assertIn("MUSIC_PHOTON_EMISSION=ON\n",
+                          (ROOT/f".github/workflows/{name}.yml").read_text())
         # Staging the runtime files is part of the build.
         (codes / "MUSIC_code/utilities/sweeper.sh").unlink()
         self.assertNotEqual(build().returncode, 0)

@@ -78,6 +78,8 @@ prepare_runtime() {
         cp -a --parents "$jam_xml" "$saved/"
     fi
     find codes -mindepth 2 -maxdepth 2 -type d -name build -prune -exec rm -rf {} +
+    # MUSIC's photon emission is built in; its staged ph_rates/ stays.
+    rm -rf codes/MUSIC_code/photonEmission_hydroInterface
     cp -a "$saved/codes/." codes/
     rm -rf "$saved"
 }
@@ -86,7 +88,6 @@ check_runtime() {
     cd /opt/iEBE-MUSIC/codes
     for binary in 3dMCGlauber_code/3dMCGlb.e ipglasma_code/ipglasma \
         kompost_code/KoMPoST.exe MUSIC_code/MUSIChydro \
-        photonEmission_hydroInterface_code/hydro_photonEmission.e \
         iSS_code/iSS.e hadronic_afterburner_toolkit_code/hadronic_afterburner_tools.e; do
         libraries=$(ldd "$binary")
         if grep -F 'not found' <<<"$libraries"; then

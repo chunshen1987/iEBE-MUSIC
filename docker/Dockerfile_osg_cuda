@@ -1,4 +1,6 @@
 ARG CUDA_TOOLKIT_VERSION=12-8
+# MUSIC computes thermal photons and dileptons in memory unless this is OFF.
+ARG MUSIC_PHOTON_EMISSION=ON
 FROM opensciencegrid/software-base:23-el9-release AS source_cache
 FROM opensciencegrid/software-base:23-el9-release AS builder
 
@@ -10,12 +12,15 @@ ARG IEBE_MUSIC_COMMIT
 WORKDIR /opt/iEBE-MUSIC
 RUN --mount=from=source_cache,target=/source-cache --mount=type=bind,source=osg_build.sh,target=/tmp/osg_build.sh \
     bash /tmp/osg_build.sh fetch_sources "${IEBE_MUSIC_REF}" "${IEBE_MUSIC_COMMIT}"
-RUN --mount=from=source_cache,target=/source-cache cd codes && ./compile_code_packages.sh
+ARG MUSIC_PHOTON_EMISSION
+RUN --mount=from=source_cache,target=/source-cache cd codes \
+    && MUSIC_PHOTON_EMISSION="${MUSIC_PHOTON_EMISSION}" ./compile_code_packages.sh
 
 # Only MUSIC needs CUDA. Recompile it with nvcc available.
 FROM builder AS cuda_builder
 
 ARG CUDA_TOOLKIT_VERSION
+ARG MUSIC_PHOTON_EMISSION
 # Native code for Volta to Blackwell, and PTX for newer GPUs (needs CUDA 12.8 or 12.9)
 ARG CUDAARCHS="70-real;75-real;80-real;86-real;89-real;90-real;100-real;120"
 ENV PATH=/usr/local/cuda/bin:${PATH}
@@ -29,6 +34,8 @@ RUN ulimit -s unlimited \
     && rm -rf build \
     && cmake -S . -B build -Dlink_with_lib=OFF -Dcuda=ON \
         -DCMAKE_CUDA_ARCHITECTURES="${CUDAARCHS}" \
+        -Dphoton_emission="${MUSIC_PHOTON_EMISSION}" \
+        -DPHOTON_EMISSION_SOURCE_DIR="$PWD/photonEmission_hydroInterface" \
     && cmake --build build --parallel 4 \
     && cmake --install build
 

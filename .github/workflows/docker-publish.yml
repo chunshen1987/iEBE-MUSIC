@@ -54,6 +54,7 @@ jobs:
           push: true
           build-args: |
             IEBE_MUSIC_REF=${{ github.ref_name }}
+            MUSIC_PHOTON_EMISSION=ON
             IEBE_MUSIC_COMMIT=${{ github.sha }}
           # Docker Hub tags are immutable, so each push gets a new commit tag
           # instead of updating a branch tag.
