@@ -76,7 +76,7 @@ class JobGenerationTests(TestCase):
                 "hadronic_afterburner_toolkit_code/ebe_scripts/average_event_spvn_h5.py"):
             self.write(self.package / "codes" / name, "")
         self.write(
-            self.package / "codes/hydro_plus_UrQMD_driver.py",
+            self.package / "codes/hydro_plus_transport_driver.py",
             "import json, sys\n"
             "with open('invocation.json', 'w') as result:\n"
             "    json.dump(sys.argv[1:], result)\n")
@@ -378,6 +378,9 @@ class JobGenerationTests(TestCase):
         metadata.write_text(old_metadata)
         for worker in range(2):
             (job / f"Trasport_ev_{worker}").rename(job / f"UrQMDev_{worker}")
+        # campaigns generated before the driver was renamed
+        (job / "hydro_plus_transport_driver.py").rename(
+            job / "hydro_plus_UrQMD_driver.py")
         reused = self.generate("--continueFlag", "-n_urqmd", "2")
         self.assert_exit(reused, 0)
         self.assertIn("Reusing generated jobs", reused.stdout)

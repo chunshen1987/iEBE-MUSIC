@@ -228,7 +228,7 @@ def generate_full_job_script(cluster_name, folder_name, database, initial_type,
         if cluster_name in ("local", "osg"):
             script.write('\ncd -- "$(dirname -- "$0")" || exit $?\n')
         script.write('\nseed_add=${1:-0}\n')
-        script.write("exec python3 hydro_plus_UrQMD_driver.py "
+        script.write("exec python3 hydro_plus_transport_driver.py "
                      + " ".join(arguments) + "\n")
 
 
@@ -597,7 +597,7 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
     event_folder = path.join(working_folder, 'event_%d' % event_id)
     param_folder = path.join(working_folder, 'model_parameters')
     mkdir(event_folder)
-    shutil.copy(path.join(code_path, 'hydro_plus_UrQMD_driver.py'),
+    shutil.copy(path.join(code_path, 'hydro_plus_transport_driver.py'),
                 event_folder)
     shutil.copy(
         path.join(package_root_path, 'utilities', 'IPGlasma_database',
@@ -847,14 +847,18 @@ def campaign_inputs(args, parameter_file, bayes_file):
 
 def campaign_is_complete(destination, n_jobs, n_transport):
     required = ("submit_job.script", "run_hydro.sh", "run_afterburner.sh",
-                "run_analysis_spvn.sh", "hydro_plus_UrQMD_driver.py",
-                "MUSIC/MUSIChydro", "MUSIC/music_input_mode_2",
+                "run_analysis_spvn.sh", "MUSIC/MUSIChydro",
+                "MUSIC/music_input_mode_2",
                 "hadronic_afterburner_toolkit/hadronic_afterburner_tools.e")
+    # The driver was named hydro_plus_UrQMD_driver.py before 2026-12-04.
+    drivers = ("hydro_plus_transport_driver.py", "hydro_plus_UrQMD_driver.py")
     if not (destination / "model_parameters").is_dir():
         return False
     for job in range(n_jobs):
         folder = destination / f"event_{job}"
         if not all((folder / filename).is_file() for filename in required):
+            return False
+        if not any((folder / driver).is_file() for driver in drivers):
             return False
         worker_prefix = ("Trasport_ev_" if (folder / "Trasport_ev_0").is_dir()
                          else "UrQMDev_")

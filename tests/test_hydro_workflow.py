@@ -24,7 +24,7 @@ from Cluster_supports.OSG import generate_submission_script
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DRIVER = ROOT / "codes/hydro_plus_UrQMD_driver.py"
+DRIVER = ROOT / "codes/hydro_plus_transport_driver.py"
 FETCH_UTILITIES = [
     ROOT / "utilities" / f"{model}_database" /
     f"fetch_{model}_event_from_hdf5_database.py"

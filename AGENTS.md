@@ -5,7 +5,7 @@ iEBE-MUSIC is a theoretical and computational nuclear physics framework for even
 ## Repository map
 
 - `generate_jobs.py` creates per-job directories and stage scripts. `generate_singularity_jobs.py` handles container-based job generation. Read the relevant generator and `Cluster_supports/` wrapper when changing launch arguments, exit codes, output paths, or checkpoint behavior.
-- `codes/hydro_plus_UrQMD_driver.py` runs the per-event workflow. Follow the full handoff from IPGlasma or 3DMCGlauber through optional KoMPoST, MUSIC, iSS, the configured afterburner, and the hadronic analysis toolkit. Check optional photon and polarization paths when affected.
+- `codes/hydro_plus_transport_driver.py` runs the per-event workflow. Follow the full handoff from IPGlasma or 3DMCGlauber through optional KoMPoST, MUSIC, iSS, the configured afterburner, and the hadronic analysis toolkit. Check optional photon and polarization paths when affected.
 - `config/parameters_dict_master.py` defines defaults, parameter overrides, and derived settings. Published parameter sets live under `config/arXiv_*`. Preserve their reproducibility when changing defaults or parameter semantics.
 - `utilities/` contains event database and result collection tools. `analysisKit/` contains observable analysis. `docs/SphinxDoc/` contains user documentation.
 - `codes/get_code_packages.sh` pins external physics code revisions. `codes/compile_code_packages.sh` builds the packages and stages runtime files. Both are run from `codes/` and can replace existing local package or build directories. See `.github/workflows/BuildTest.yml` for the build sequence and system dependencies.

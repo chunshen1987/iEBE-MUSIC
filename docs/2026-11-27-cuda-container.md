@@ -67,7 +67,7 @@ The driver now uses the exit status returned by the MUSIC launcher. A zero
 status with a nonempty hydro surface and MUSIC input produces a `.complete`
 marker in the collected hydro directory. A restart checks that marker and
 the required outputs. Legacy hydro directories without a marker are rerun
-when a saved hydro result is needed. [Hydro driver](../codes/hydro_plus_UrQMD_driver.py)
+when a saved hydro result is needed. [Hydro driver](../codes/hydro_plus_transport_driver.py)
 
 MUSIC is pinned to `e60244a39e5a984802a6dc81a2fea26a84bfe06b` from its `gpu` branch.
 The upstream revision returns a failure status when evolution reaches the
