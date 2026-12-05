@@ -12,11 +12,22 @@ the settings reach MUSIC unchanged. The original input files stay intact.
 
 | Site | Request | Submission |
 | --- | --- | --- |
-| Wayne State Grid (`-c wsugrid`) | GPU QoS, one GPU, and the `v100` constraint. The job loads Apptainer and launches the simulation with `--nv`. | Submit each `event_*/submit_job.script` with `sbatch` or use `submit_all_jobs.sh <campaign>`. |
+| Wayne State Grid (`-c wsugrid`) | GPU QoS and one GPU of any type. The job loads Apptainer and launches the simulation with `--nv`. | Submit each `event_*/submit_job.script` with `sbatch` or use `submit_all_jobs.sh <campaign>`. |
 | NERSC (`-c nersc`) | Perlmutter GPU nodes, one A100 per Slurm task and up to four tasks per node, subject to CPU capacity. Shifter loads its `gpu` module. | Submit `submit_MPI_jobs.script` with `sbatch`. Pass the GPU project with `--account`. |
-| OSG (`-c osg`) | HTCondor container universe with one GPU and minimum compute capability 7.0. HTCondor starts the container and exposes the assigned GPU. | From the campaign directory, run `condor_submit singularity.submit`. |
+| OSG (`-c osg`) | HTCondor container universe with one GPU, minimum compute capability 7.0, and no NVIDIA RTX A5000. HTCondor starts the container and exposes the assigned GPU. | From the campaign directory, run `condor_submit singularity.submit`. |
 
 [Wayne State GPU container guide](https://services.wayne.edu/TDClient/277/Portal/KB/Article/20378/How-to-use-CUDA-containers) · [NERSC Perlmutter GPU requests](https://docs.nersc.gov/systems/perlmutter/running-jobs/) · [NERSC Shifter modules](https://docs.nersc.gov/development/containers/shifter/how-to-use/) · [OSPool GPU jobs](https://portal.osg-htc.org/documentation/htc_workloads/specific_resource/gpu-jobs/)
+
+Wayne State jobs no longer carry `--constraint=v100` (changed 2026-12-05),
+so Slurm can place them on any node in the `gpu` QoS. The CUDA images and
+`codes/compile_code_packages.sh` build MUSIC natively for compute
+capabilities 7.0 through 12.0 (Volta to Blackwell) and embed PTX for the
+newest target, so one executable runs on every architecture in that range.
+Check that the Wayne State GPU inventory stays within it and that each node's
+driver supports the image's CUDA release; see
+[CUDA host driver passthrough](2026-11-30-cuda-host-driver.md). The
+generator test now asserts that the GPU submit script has no constraint
+line. Jobs on the newer GPUs have not yet been run.
 
 ```bash
 python3 generate_singularity_jobs.py -c wsugrid --gpu \
@@ -116,11 +127,24 @@ are rejected with staging instructions. HTCondor still transfers the
 small job inputs, checkpoints, and results.
 [OSPool container guide](https://portal.osg-htc.org/documentation/htc_workloads/using_software/containers/)
 
+Since 2026-12-05, OSG GPU jobs also set
+`require_gpus = DeviceName =!= "NVIDIA RTX A5000"`. When MUSIC ran in the
+container on RTX A5000 slots, it did not find the GPU device. The cause is
+unknown, so the generator excludes these devices instead of fixing it. List
+more devices in `EXCLUDED_GPU_DEVICES` in
+`Cluster_supports/OSG/generate_submission_script.py`. HTCondor documents that
+`require_gpus` is combined with the constraint from `gpus_minimum_capability`.
+The per-GPU property name `DeviceName` and the exact string
+`NVIDIA RTX A5000` follow HTCondor's GPU discovery output. They are not
+confirmed against a live OSPool slot ad. Run `condor_status -l` on such a slot
+or `condor_q -better-analyze` on an idle job to check them.
+[HTCondor submit commands](https://htcondor.readthedocs.io/en/latest/man-pages/htcondor-jdl.html)
+
 The standalone CPU and GPU modes share a submit template, launcher, and
 collector. Each worker receives the user parameter and Bayesian files
-under their original basenames. For the same inputs, `--gpu` adds two
-submit directives, `request_gpus` and `gpus_minimum_capability`, and
-applies the MUSIC overrides described above to the staged inputs.
+under their original basenames. For the same inputs, `--gpu` adds three
+submit directives, `request_gpus`, `gpus_minimum_capability`, and
+`require_gpus`, and applies the MUSIC overrides described above to the staged inputs.
 Both modes declare `+JobDurationCategory = "Medium"` and use `max_idle = 1000`,
 remove jobs with exit code 73, auto-release holds with reason code 13 or
 26 after 1,200 seconds, and hold signal exits or nonzero exits other than

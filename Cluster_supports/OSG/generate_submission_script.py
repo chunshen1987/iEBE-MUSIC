@@ -11,6 +11,12 @@ import shutil
 
 FILENAME = "singularity.submit"
 RESOURCE_MONITOR = "measure_job_resources.py"
+# MUSIC in the container does not find the GPU on these OSPool devices
+EXCLUDED_GPU_DEVICES = ("NVIDIA RTX A5000", )
+GPU_REQUESTS = ("request_gpus = 1\ngpus_minimum_capability = 7.0\n"
+                "require_gpus = " + " && ".join(
+                    f'DeviceName =!= "{name}"'
+                    for name in EXCLUDED_GPU_DEVICES) + "\n")
 
 
 def resolve_osg_image(image):
@@ -95,7 +101,7 @@ request_memory = {memory} GB
 request_disk = {disk} GB
 """)
         if gpu:
-            submit.write("request_gpus = 1\ngpus_minimum_capability = 7.0\n")
+            submit.write(GPU_REQUESTS)
         submit.write(f"""
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT

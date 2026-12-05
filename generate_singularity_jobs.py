@@ -50,8 +50,8 @@ def write_script_header(cluster, script, n_threads, event_id, walltime,
     mem = 4*n_threads
     if cluster == "wsugrid":
         if gpu:
-            resources = ("#SBATCH -q gpu\n#SBATCH --constraint=v100\n"
-                         "#SBATCH --gres=gpu:1\n#SBATCH --ntasks=1\n"
+            resources = ("#SBATCH -q gpu\n#SBATCH --gres=gpu:1\n"
+                         "#SBATCH --ntasks=1\n"
                          f"#SBATCH --cpus-per-task={n_threads}")
         else:
             resources = ("#SBATCH -q primary\n"

@@ -944,11 +944,11 @@ sys.exit(0 if len(good) == 3 else 73)
         self.assertEqual((submit.parent/bayes.name).read_text(),
                          "analyze_HBT 0\n")
         text = submit.read_text()
-        for line in ("#SBATCH -q gpu", "#SBATCH --constraint=v100",
-                     "#SBATCH --gres=gpu:1", "#SBATCH --ntasks=1",
+        for line in ("#SBATCH -q gpu", "#SBATCH --gres=gpu:1", "#SBATCH --ntasks=1",
                      "#SBATCH --cpus-per-task=6", "module load apptainer"):
             self.assertIn(line, text)
         self.assertNotIn("#SBATCH --exclude", text)
+        self.assertNotIn("#SBATCH --constraint", text)
         self.assertIn("apptainer exec --nv", text)
         self.assert_exit(self.run_command(["bash", "-n", submit]), 0)
         sbatch = self.bin / "sbatch"
@@ -1050,6 +1050,7 @@ sys.exit(0 if len(good) == 3 else 73)
         for item in (
                 "universe = container", f"container_image = osdf://{image}",
                 "request_gpus = 1", "gpus_minimum_capability = 7.0",
+                'require_gpus = DeviceName =!= "NVIDIA RTX A5000"',
                 f"arguments = \"'{self.parameters.name}' $(first_event) 2 2 17 '{bayes.name}'\"",
                 f"transfer_input_files = {self.parameters.name}, {bayes.name}, "
                 "collect_job_results.py, measure_job_resources.py",
@@ -1193,7 +1194,10 @@ sys.exit(0 if len(good) == 3 else 73)
         self.assert_exit(result, 0)
         self.assertIn("condor_submit singularity.submit", result.stdout)
         submit = (self.work/"singularity.submit").read_text()
-        gpu_requests = {"request_gpus = 1", "gpus_minimum_capability = 7.0"}
+        gpu_requests = {
+            "request_gpus = 1", "gpus_minimum_capability = 7.0",
+            'require_gpus = DeviceName =!= "NVIDIA RTX A5000"'
+        }
         self.assertEqual(
             [line for line in submit.splitlines() if line not in gpu_requests],
             configured_cpu.splitlines())
@@ -1204,6 +1208,7 @@ sys.exit(0 if len(good) == 3 else 73)
         for item in (
                 "universe = container", f"container_image = osdf://{image}",
                 "request_gpus = 1", "gpus_minimum_capability = 7.0",
+                'require_gpus = DeviceName =!= "NVIDIA RTX A5000"',
                 "JobBatchName = iEBEMUSIC_run", "request_memory = 12 GB",
                 "request_disk = 20 GB",
                 f"arguments = \"'{self.parameters.name}' $(first_event) 3 2 17 '{bayes.name}'\"",
