@@ -47,7 +47,7 @@ echo "$photon_dir: $(git -C "$photon_dir" log -1 --format='%h %s')"
 
 # download iSS particle sampler with in-memory UrQMD, SMASH, and JAM2 transport
 get_pinned https://github.com/chunshen1987/iSS \
-    963a26e7df387b5b89c8f20f9709a06fc814e8d4 iSS_code
+    2e8fa7edad691392501b50dd950b809d39ed64f2 iSS_code
 
 # download hadronic afterner (dev branch)
 get_pinned https://github.com/chunshen1987/hadronic_afterburner_toolkit \

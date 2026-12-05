@@ -202,7 +202,7 @@ class JobGenerationTests(TestCase):
         self.work = self.directory / "container job"
         self.assert_exit(self.generate(container=True), 0)
 
-    def test_jam_selects_transport_and_disables_eos_regulation(self):
+    def test_jam_selects_transport_and_keeps_eos_regulation(self):
         with self.parameters.open("a") as config:
             config.write("control_dict['afterburner_type'] = 'JaM'\n"
                          "music_dict = {'EOS_to_use': 9}\n"
@@ -214,7 +214,8 @@ class JobGenerationTests(TestCase):
         self.assert_exit(self.generate("-seed", "0"), 0)
         job = self.work / "event_0"
         sampler = (job / "Trasport_ev_0/iSS/iSS_parameters.dat").read_text()
-        for setting in ("afterburner_type = 3", "regulateEOS = 0",
+        # iSS has JAM HRG tables since 2e8fa7e, so regulateEOS is kept.
+        for setting in ("afterburner_type = 3", "regulateEOS = 1",
                         "run_urqmd_in_memory = 0", "run_smash_in_memory = 0",
                         "run_jam_in_memory = 1", "perform_decays = 0",
                         "jam_duration = 70", "jam_max_step = 8000",
@@ -1631,6 +1632,10 @@ exit "$status"
         lhapdf.chmod(0o700)
         log = self.directory / "build.log"
         self.environment["BUILD_LOG"] = str(log)
+        # The HRG4D download runs after the iSS build; it may fail.
+        self.write(codes / "iSS_code/iSS_tables/download_HRG4D_tables.sh",
+                   'echo "download_HRG4D_tables.sh $PWD" >> "$BUILD_LOG"\n'
+                   'exit "${HRG4D_STATUS:-0}"\n')
 
         def build(package="none", tool="none"):
             log.unlink(missing_ok=True)
@@ -1641,6 +1646,15 @@ exit "$status"
         result = build()
         self.assert_exit(result, 0)
         self.assertIn("get_LHAPDF.sh failed", result.stdout)
+        steps = [line.split()[0] for line in log.read_text().splitlines()]
+        iss_install = max(index for index, line in enumerate(
+            log.read_text().splitlines()) if "/iSS_code/build" in line)
+        self.assertEqual(steps[iss_install + 1], "download_HRG4D_tables.sh")
+        self.environment["HRG4D_STATUS"] = "1"
+        result = build()
+        self.assert_exit(result, 0)
+        self.assertIn("download_HRG4D_tables.sh failed", result.stdout)
+        del self.environment["HRG4D_STATUS"]
         failures = [(name, "make") for name in packages]
         failures += [(name, "cmake") for name in packages if name != "kompost"]
         failures.append(("hadronic_afterburner_toolkit", "g++"))

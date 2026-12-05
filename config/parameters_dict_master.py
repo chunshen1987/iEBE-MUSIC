@@ -646,7 +646,7 @@ iss_dict = {
     'turn_on_bulk': 0,  # read in bulk viscous pressure
     'turn_on_rhob': 0,  # read in net baryon chemical potential
     'turn_on_diff': 0,  # read in baryon diffusion current
-    'regulateEOS': 1,  # regulate T and mu with pure HRG EOS (0 for JAM)
+    'regulateEOS': 1,  # regulate T and mu with the afterburner's HRG EOS
     'include_deltaf_shear': 1,  # include delta f contribution from shear
     'include_deltaf_bulk': 1,  # include delta f contribution from bulk
     'include_deltaf_diffusion':
@@ -1194,7 +1194,6 @@ def configure_afterburner():
                     run_jam_in_memory=int(afterburner == 'jam'),
                     perform_decays=int(afterburner == 'decay'))
     if afterburner == 'jam':
-        iss_dict['regulateEOS'] = 0
         if hadronic_afterburner_toolkit_dict['resonance_weak_feed_down_flag']:
             raise ValueError("JAM analysis requires a JAM weak-decay table "
                              "when resonance_weak_feed_down_flag is enabled")

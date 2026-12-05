@@ -140,6 +140,12 @@ echo -e "${Green}compile iSS with UrQMD, SMASH, and microcanonical sampling (JAM
     make -j${number_of_cores_to_compile}
     make install
 )
+# The 4D HRG EoS and delta f tables for MUSIC EOS_to_use = 20 are on Zenodo.
+# Only EOS 20 runs with regulateEOS = 1 need them, so a failed download
+# does not stop the build.
+echo -e "${Green}download the iSS HRG4D tables ... ${NC}"
+bash iSS_code/iSS_tables/download_HRG4D_tables.sh \
+    || echo "Warning: download_HRG4D_tables.sh failed; MUSIC EOS_to_use = 20 runs with regulateEOS = 1 will stop"
 
 # download hadronic afterner
 echo -e "${Green}compile hadronic afterburner toolkit ... ${NC}"

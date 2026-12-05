@@ -80,8 +80,9 @@ repository root.
 
 Set ``control_dict['afterburner_type'] = 'JAM'`` to use the JAM2 backend
 with an iSS build that has ``ISS_ENABLE_JAM=ON``. The generator selects
-``afterburner_type = 3``, enables ``run_jam_in_memory``, and sets
-``regulateEOS = 0`` because iSS has no JAM HRG tables. JAM supports binary
+``afterburner_type = 3`` and enables ``run_jam_in_memory``. Like the other
+afterburners, JAM keeps ``regulateEOS`` and uses iSS's JAM HRG tables
+(MUSIC EOS 9 and 91 always turn the regulation on). JAM supports binary
 and gzip output. Set ``jam_duration`` and ``jam_max_step`` in fm/c through
 ``iss_dict``. By default ``jam_seed = -1`` inherits the resolved iSS seed.
 JAM analysis uses the iSS JAM particle table and requires
