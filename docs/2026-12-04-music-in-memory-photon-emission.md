@@ -35,6 +35,66 @@ this note describes the `478ca98` update.
   `emission_emin 0.3` the run continued past freeze-out until
   e < 0.3 GeV/fm³, and the integrated photon yield dropped by 0.4 %.
 
+**Update: MUSIC `355d0b1`.** MUSIC is now pinned at
+[`355d0b1`](https://github.com/MUSIC-fluid/MUSIC/commit/355d0b1a393447858b41bdf02fc3d01d8f2099a4),
+which moves the photon package from `9ee6fd5` to
+[`719c532`](https://github.com/chunshen1987/photonEmission_hydroInterface/commit/719c5329e4397d5c5b9d6551eccbb93ef00aab47).
+
+- **Renamed input.** `EM_norder` is now `EM_vnOrder`. A user `music_dict`
+  that still sets `EM_norder` gets a warning, and the value is passed to
+  `EM_vnOrder` unless the file sets `EM_vnOrder` too.
+- **New inputs** in `music_dict`, with MUSIC's defaults:
+  - `EMRate_alphaS` = 0.2
+  - `EM_turn_on_dilepton` = 1
+  - `EM_dilepton_rate_order` = 1 (NLO)
+
+  The `photon_dict` names `alpha_s`, `turn_on_dilepton` and
+  `dilepton_rate_order` map to these EM_ inputs, as `norder` maps to
+  `EM_vnOrder`.
+- **New defaults**, which follow the package:
+
+  | Setting | Old | New |
+  | --- | --- | --- |
+  | `EM_np` / `np` | 20 | 12 |
+  | `EM_nphi` / `nphi` | 40 | 24 |
+  | `EM_vnOrder` / `norder` | 10 | 5 (harmonics up to v₄) |
+
+  The package now uses Gauss–Legendre nodes in ln p_T and uniform
+  azimuthal nodes.
+- **Harmonic check.** MUSIC stops unless `EM_nphi ≥ 2 EM_vnOrder − 1`.
+  Job generation now raises the same error before it writes any jobs. The
+  `arXiv_2410.22160` configs set `norder: 6`, which passes with
+  `EM_nphi` 24.
+- **LO dileptons are off by default.** The package writes only the
+  dilepton rate that `dilepton_rate_order` selects. With the default (NLO),
+  the six `Dilepton_QGPLO_*` files are no longer written. The HDF5
+  packaging and `analysisKit/fetch_Qnch_from_hdf5.py` read only NLO
+  files.
+- **QGP photon coupling (changes results).** The QGP photon rates used a
+  hard-coded g_s = 2 (α_s = 1/π ≈ 0.318), while the dilepton rates read
+  `alpha_s`. Since `719c532`, both use `alpha_s`; the master default is
+  0.2, as before. With 0.2, the QGP photon yields fall: the 2→2 channel to
+  0.72–0.82 of before, the collinear channel to 0.63. Hadron-gas channels
+  are unchanged. To reproduce photon results from before this update, set
+  `photon_dict['alpha_s']` (or `music_dict['EMRate_alphaS']`) to
+  `0.3183098861837907`. This also changes the NLO dilepton rate, which
+  used 0.2 before, so no single value reproduces both. Upstream
+  explanation: [QGP photon coupling](https://github.com/chunshen1987/photonEmission_hydroInterface/blob/719c5329e4397d5c5b9d6551eccbb93ef00aab47/docs/2026-12-04-qgp-photon-coupling.md).
+- **Checks.**
+  - **Build:** MUSIC `355d0b1` configured with `-Dphoton_emission=ON`,
+    downloaded `719c532` and built on macOS.
+  - **Inputs:** `music_dict` covers every input `read_in_parameters.cpp`
+    reads, apart from the eight commented-out inputs listed below.
+  - **Workflow:** the check below was repeated with the new inputs and
+    exited 0. It wrote 118 spectrum files, the 132 from before less the six
+    LO dilepton files.
+  - **Momentum grid:** the integrated photon yield was 0.15028 with
+    `EM_np` 12, 20 and 40, agreeing to 2 × 10⁻⁶ relative.
+  - **Coupling:** against the `00e9a6b` run, the QGP photon channels
+    differed as described above. With α_s = 1/π, every channel matched to
+    within the 2 % interpolation error of the old 20-point grid. The
+    integrated photon yield matched to 4 × 10⁻⁶ (0.194023 vs 0.194023).
+
 ## Changes
 
 ### Packages and build

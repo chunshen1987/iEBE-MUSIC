@@ -314,7 +314,7 @@ class JobGenerationTests(TestCase):
             original.replace(
                 "'walltime': '04:12:00'", "'walltime': '04:12:00', "
                 "'compute_photon_emission': True")
-            + "photon_dict = {'norder': 6, 'T_sw_low': 0.17}\n"
+            + "photon_dict = {'norder': 6, 'T_sw_low': 0.17, 'alpha_s': 0.3}\n"
             "music_dict = {'EM_Rate_T_sw_high': 0.18}\n")
         # MUSIC built without photon emission has no rate tables.
         result = self.generate()
@@ -326,7 +326,9 @@ class JobGenerationTests(TestCase):
         job = self.work/"event_0"
         music = (job/"MUSIC/music_input_mode_2").read_text().splitlines()
         for setting in (
-                "turn_on_EM_emission  1", "EM_norder  6", "EM_Rate_T_sw  0.17",
+                "turn_on_EM_emission  1", "EM_vnOrder  6", "EM_nphi  24",
+                "EM_np  12", "EMRate_alphaS  0.3", "EM_turn_on_dilepton  1",
+                "EM_dilepton_rate_order  1", "EM_Rate_T_sw  0.17",
                 "EM_Rate_T_sw_high  0.18", "output_evolution_data  0",
                 "emission_parameter_file  photon_emission/parameters.dat"):
             self.assertIn(setting, music)
@@ -344,6 +346,27 @@ class JobGenerationTests(TestCase):
         script = (self.work/"event_0/submit_job.script").read_text()
         # compute_polarization, then compute_photon_emission
         self.assertIn('"$seed_add" False True ', script)
+        # EM_norder, the name before MUSIC 355d0b1, sets EM_vnOrder.
+        shutil.rmtree(self.work)
+        self.parameters.write_text(
+            original + "music_dict = {'turn_on_EM_emission': 1, "
+            "'EM_norder': 3}\n")
+        result = self.generate()
+        self.assert_exit(result, 0)
+        self.assertIn("EM_norder is now EM_vnOrder", result.stderr)
+        music = (self.work/"event_0/MUSIC/music_input_mode_2").read_text()
+        self.assertIn("EM_vnOrder  3\n", music)
+        self.assertNotIn("EM_norder", music)
+        # MUSIC needs EM_nphi >= 2*EM_vnOrder - 1.
+        shutil.rmtree(self.work)
+        self.parameters.write_text(
+            original + "music_dict = {'turn_on_EM_emission': 1}\n"
+            "photon_dict = {'norder': 13}\n")
+        result = self.generate()
+        self.assert_exit(result, 2)
+        self.assertIn("EM_nphi = 24 cannot resolve EM_vnOrder = 13",
+                      result.stderr)
+        self.assertFalse(self.work.exists())
 
     def test_failed_replacement_keeps_existing_campaign(self):
         self.work.mkdir()

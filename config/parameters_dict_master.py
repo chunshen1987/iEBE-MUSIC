@@ -270,7 +270,7 @@ kompost_dict = {
     },
 }
 
-# MUSIC: every input parameter of the pinned MUSIC (00e9a6b). The entries
+# MUSIC: every input parameter of the pinned MUSIC (355d0b1). The entries
 # not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
 # does not change a run. Inputs whose MUSIC default follows from another input
 # are left as comments: setting them here would fix that default.
@@ -482,11 +482,15 @@ music_dict = {
     'EM_dilepton_y_i': 0.,  # minimum dilepton rapidity
     'EM_dilepton_y_f': 1.,  # maximum dilepton rapidity
     'EM_dileptonType': 0,  # 0: electrons, 1: muons
-    'EM_np': 20,  # number of p_T points
-    'EM_nphi': 40,  # number of azimuthal angle points
+    'EM_np': 12,  # number of p_T points (Gauss-Legendre in ln p_T)
+    'EM_nphi': 24,  # number of azimuthal angle points (>= 2*EM_vnOrder - 1)
     'EM_nrapidity': 1,  # number of photon rapidity points
     'EM_nMInv': 11,  # number of dilepton invariant mass points
-    'EM_norder': 10,  # number of Fourier orders, including order zero
+    'EM_vnOrder': 5,  # number of Fourier orders, including order zero
+    # (5: up to v_4; called EM_norder before MUSIC 355d0b1)
+    'EMRate_alphaS': 0.2,  # alpha_s of the QGP photon and dilepton rates
+    'EM_turn_on_dilepton': 1,  # compute the QGP dilepton emission
+    'EM_dilepton_rate_order': 1,  # QGP dilepton rate: 0: LO, 1: NLO
 
     # switches to output evolution information
     'output_hydro_debug_info': 0,  # flag to output debug information
@@ -563,7 +567,8 @@ music_dict = {
 # MUSIC samples its own grid and sets hydro_flag, tau_start, tau_end,
 # turn_off_transverse_flow (0) and enable_polyakov_suppression (0). Its
 # music_dict EM_ settings replace np, nphi, nrapidity, nMInv, norder,
-# photon_q_i/f, photon_y_i/f, dilepton_mass_i/f, dilepton_y_i/f, dileptonType,
+# alpha_s, turn_on_dilepton, dilepton_rate_order, photon_q_i/f,
+# photon_y_i/f, dilepton_mass_i/f, dilepton_y_i/f, dileptonType,
 # turn_on_muB, HydroinfoVisflag and T_sw_low/high. A value that a user file
 # or a parameter file sets for one of these here is passed on to the EM_
 # setting, unless music_dict of the user file sets that EM_ setting itself.
@@ -586,8 +591,8 @@ photon_dict = {
     'neta': 10,  # number of points in eta direction
     'eta_i': 0.0,  # beginning value of eta slice
     'eta_f': 3.0,  # end value of eta slice
-    'np': 20,  # number of points for photon momentum
-    'nphi': 40,  # number of points for angles of photons momenta
+    'np': 12,  # number of Gauss-Legendre points in ln(q) for photon momentum
+    'nphi': 24,  # number of uniform azimuthal points (>= 2*norder - 1)
     'nrapidity': 1,  # number of points for photon rapidity
     'photon_q_i': 0.2,  # the smallest photon momentum to be calculated
     'photon_q_f': 4.0,  # the largest photon momentum to be calculated
@@ -601,8 +606,10 @@ photon_dict = {
     'dilepton_y_i': -0.5,  # the dilepton rapidity integration limit
     'dilepton_y_f': 0.5,  # the dilepton rapidity integration limit
     'dileptonType': 0,  # 0: electrons, 1: muons
-    'alpha_s': 0.2,  # value of alpha_s used in the NLO QGP dilepton rate
-    'norder': 10,  # calculate photon vn to norder
+    'turn_on_dilepton': 1,  # 1: compute QGP dilepton emission, 0: skip it
+    'dilepton_rate_order': 1,  # QGP dilepton rate: 0: LO, 1: NLO
+    'alpha_s': 0.2,  # alpha_s of the QGP photon and dilepton rates
+    'norder': 5,  # Fourier orders n = 0..norder-1 (5: up to v4)
     'turn_on_muB': 1,  # flag to include muB dependence in photon rates
     'T_dec': 0.105,  # freeze out temperature (GeV)
     'T_sw_high': 0.180,  # high end of the switching temperature
@@ -927,7 +934,10 @@ photon_dict_music_keys = {
     'nphi': 'EM_nphi',
     'nrapidity': 'EM_nrapidity',
     'nMInv': 'EM_nMInv',
-    'norder': 'EM_norder',
+    'norder': 'EM_vnOrder',
+    'alpha_s': 'EMRate_alphaS',
+    'turn_on_dilepton': 'EM_turn_on_dilepton',
+    'dilepton_rate_order': 'EM_dilepton_rate_order',
     'photon_q_i': 'EM_photon_q_i',
     'photon_q_f': 'EM_photon_q_f',
     'photon_y_i': 'EM_photon_y_i',
@@ -1233,6 +1243,19 @@ def configure_photon_emission():
             or music_dict['turn_on_EM_emission'] == 1):
         control_dict['compute_photon_emission'] = True
         music_dict['turn_on_EM_emission'] = 1
+    # MUSIC before 355d0b1 called EM_vnOrder EM_norder
+    if 'EM_norder' in music_dict:
+        value = music_dict.pop('EM_norder')
+        if 'EM_vnOrder' in user_parameter_keys:
+            print("Warning: music_dict EM_norder = {} is replaced by "
+                  "EM_vnOrder = {}.".format(value, music_dict['EM_vnOrder']),
+                  file=sys.stderr)
+        else:
+            print("Warning: music_dict EM_norder is now EM_vnOrder; using "
+                  "EM_vnOrder = {}.".format(value),
+                  file=sys.stderr)
+            music_dict['EM_vnOrder'] = value
+            user_parameter_keys.add('EM_vnOrder')
     for key in sorted(explicit_photon_keys & set(photon_dict_music_keys)):
         music_key = photon_dict_music_keys[key]
         if music_key in user_parameter_keys:
@@ -1243,6 +1266,11 @@ def configure_photon_emission():
                       file=sys.stderr)
             continue
         music_dict[music_key] = photon_dict[key]
+    if (music_dict['turn_on_EM_emission'] == 1
+            and music_dict['EM_nphi'] < 2*music_dict['EM_vnOrder'] - 1):
+        raise ValueError("EM_nphi = {} cannot resolve EM_vnOrder = {}: MUSIC "
+                         "needs EM_nphi >= 2*EM_vnOrder - 1.".format(
+                             music_dict['EM_nphi'], music_dict['EM_vnOrder']))
 
 
 # IP-Glasma parameters in parameter files may use the names of IP-Glasma
