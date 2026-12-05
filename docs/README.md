@@ -4,7 +4,7 @@ Each note records the changes, checks, and limitations for a specific investigat
 
 ## Initial conditions and hadronic transport
 
-- iSS is pinned at `2e8fa7e`, with regenerated HRG EoS and δf tables, new JAM tables, and 20-term quantum statistics. JAM jobs now keep `regulateEOS`, and the build downloads the HRG4D tables for MUSIC EOS 20. The note covers the expected changes in results and the build and sampler checks. [iSS HRG table update](2026-12-04-iss-hrg-table-update.md)
+- iSS is pinned at `2e8fa7e`, with regenerated HRG EoS and δf tables, new JAM tables, and 20-term quantum statistics. JAM jobs now keep `regulateEOS`, and the build downloads the iSS HRG4D and MUSIC NEoS 4D tables for MUSIC EOS 20. The note covers the expected changes in results and the build and sampler checks. [iSS HRG table update](2026-12-04-iss-hrg-table-update.md)
 - The analysis toolkit writes rapidity covariance matrices only on request. The note covers the new `output_rapidity_covariance` parameter, the smaller default event archives, and an output comparison with the previous revision. [Optional rapidity covariance output](2026-12-01-toolkit-rapidity-covariance.md)
 - JAM2 is enabled in the default iSS build. The note covers runtime settings, analysis tables, and the generated-event smoke test. [JAM2 transport in iEBE-MUSIC](2026-11-29-iss-jam-transport.md)
 

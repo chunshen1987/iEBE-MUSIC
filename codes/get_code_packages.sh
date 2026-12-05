@@ -63,4 +63,6 @@ get_pinned https://github.com/chunshen1987/hadronic_afterburner_toolkit \
     bash download_hotQCD.sh
     bash download_hotQCD.sh SMASH_binary
     bash download_Neos2D.sh bqs
+    # 4D NEoS (UrQMD hadron gas) for EOS_to_use = 20
+    bash download_Neos4D.sh
 )

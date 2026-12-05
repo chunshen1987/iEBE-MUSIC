@@ -54,6 +54,16 @@ iEBE-MUSIC jobs and the framework change that follows from them.
   `get_LHAPDF.sh`. The Ubuntu builds have hit Zenodo HTTP 403 responses
   before. The Docker images keep `iSS_tables/`, so they grow by roughly the
   download size.
+- `codes/get_code_packages.sh` also runs MUSIC's
+  `EOS/download_Neos4D.sh`. This is MUSIC's own 4D NEoS table for
+  `EOS_to_use = 20`, with the default UrQMD hadron gas, which matches the
+  default afterburner. It downloads six 70 MB float tables from Bitbucket
+  into `MUSIC_code/EOS/neos4D/` (483 MB, about 60 s in a test download):
+  T, P, μB, μQ, μS, and the sound speed `cs`. MUSIC reads all but `cs`.
+  Like the other MUSIC EoS downloads in that script, a failure stops it.
+  Each file compresses to about 11 to 24 MB with gzip, so the Docker images
+  will grow by roughly 100 to 150 MB. Event folders link `MUSIC_code/EOS`,
+  so the tables are not copied per job.
 
 ## Effect on results
 
