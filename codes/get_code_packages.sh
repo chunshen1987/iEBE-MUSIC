@@ -29,21 +29,10 @@ get_pinned https://github.com/chunshen1987/KoMPoST \
 
 # download MUSIC (gpu branch)
 get_pinned https://github.com/MUSIC-fluid/MUSIC \
-    478ca98a14199eacefc3c2d76625c86b02c4b143 MUSIC_code
+    00e9a6b884c75f666a0e3f04df4d738b6b8d33f3 MUSIC_code
 
-# MUSIC builds thermal photon and dilepton emission into MUSIChydro. Its CMake
-# reads the photonEmission_hydroInterface revision it pins (in
-# cmake/PhotonEmission.cmake) from a Git repository, so keep this clone's .git.
-photon_revision=$(sed -n 's/.*set(photon_revision \([0-9a-f]\{40\}\)).*/\1/p' \
-    MUSIC_code/cmake/PhotonEmission.cmake)
-test -n "$photon_revision"
-photon_dir=MUSIC_code/photonEmission_hydroInterface
-rm -fr "$photon_dir"
-git init -q "$photon_dir"
-git -C "$photon_dir" fetch -q --depth=1 \
-    https://github.com/chunshen1987/photonEmission_hydroInterface "$photon_revision"
-git -C "$photon_dir" checkout -q FETCH_HEAD
-echo "$photon_dir: $(git -C "$photon_dir" log -1 --format='%h %s')"
+# MUSIC's CMake downloads the photonEmission_hydroInterface revision it pins
+# (cmake/PhotonEmission.cmake) when it is built with photon_emission=ON.
 
 # download iSS particle sampler with in-memory UrQMD, SMASH, and JAM2 transport
 get_pinned https://github.com/chunshen1987/iSS \

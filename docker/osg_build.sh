@@ -78,8 +78,6 @@ prepare_runtime() {
         cp -a --parents "$jam_xml" "$saved/"
     fi
     find codes -mindepth 2 -maxdepth 2 -type d -name build -prune -exec rm -rf {} +
-    # MUSIC's photon emission is built in; its staged ph_rates/ stays.
-    rm -rf codes/MUSIC_code/photonEmission_hydroInterface
     cp -a "$saved/codes/." codes/
     rm -rf "$saved"
 }

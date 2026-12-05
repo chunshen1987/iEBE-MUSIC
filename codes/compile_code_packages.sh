@@ -64,16 +64,13 @@ echo -e "${Green}compile KoMPoST ... ${NC}"
 
 # compile MUSIC
 # MUSIC_PHOTON_EMISSION=OFF builds MUSIC without the in-memory thermal photon
-# and dilepton emission (which needs HDF5, GSL, Git and patch).
+# and dilepton emission. The emission needs HDF5, GSL, patch, and network
+# access: MUSIC's CMake downloads its pinned photon package from GitHub.
 case "${MUSIC_PHOTON_EMISSION:-ON}" in
     OFF|off|0|FALSE|false|NO|no) music_photon_emission=OFF ;;
     *) music_photon_emission=ON ;;
 esac
 music_photon_options=(-Dphoton_emission="${music_photon_emission}")
-if [ "${music_photon_emission}" = "ON" ]; then
-    music_photon_source="${MUSIC_PHOTON_EMISSION_SOURCE_DIR:-$PWD/MUSIC_code/photonEmission_hydroInterface}"
-    music_photon_options+=("-DPHOTON_EMISSION_SOURCE_DIR=$(cd "${music_photon_source}" && pwd)")
-fi
 music_cmake_options=(-Dcuda=OFF)
 if command -v nvcc >/dev/null 2>&1; then
     # Docker builds typically have no visible GPU. An explicit list does not

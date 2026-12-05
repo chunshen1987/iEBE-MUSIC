@@ -270,7 +270,7 @@ kompost_dict = {
     },
 }
 
-# MUSIC: every input parameter of the pinned MUSIC (478ca98). The entries
+# MUSIC: every input parameter of the pinned MUSIC (00e9a6b). The entries
 # not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
 # does not change a run. Inputs whose MUSIC default follows from another input
 # are left as comments: setting them here would fix that default.
@@ -465,6 +465,9 @@ music_dict = {
     'emission_every_N_x': 1,  # hydro cells per emission sample in x
     'emission_every_N_y': 1,  # hydro cells per emission sample in y
     'emission_every_N_eta': 1,  # hydro cells per emission sample in eta_s
+    # only cells with e > emission_emin (GeV/fm^3) emit; a positive value
+    # keeps the hydro running after freeze-out until every cell is below it
+    'emission_emin': 0.,
     'EM_Rate_T_sw': 0.180,  # QGP to hadron gas switching temperature (GeV)
     'EM_Rate_T_sw_high': 0.,  # upper end of a linear switching window (GeV)
     # (0: a sharp switch at EM_Rate_T_sw)

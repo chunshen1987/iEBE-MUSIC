@@ -13,6 +13,28 @@ note covers the framework changes:
 - the event driver and the job generator
 - the MUSIC and photon parameter dictionaries
 
+**Update: MUSIC `00e9a6b`.** MUSIC is now pinned at
+[`00e9a6b`](https://github.com/MUSIC-fluid/MUSIC/commit/00e9a6b884c75f666a0e3f04df4d738b6b8d33f3).
+That revision makes the build and parameter changes below; the rest of
+this note describes the `478ca98` update.
+
+- MUSIC's CMake now downloads the pinned photon commit `9ee6fd5` as a GitHub
+  archive and checks its SHA-256 hash. Two things were therefore removed:
+  the photon clone in `get_code_packages.sh`, and the
+  `PHOTON_EMISSION_SOURCE_DIR` option, with its `MUSIC_PHOTON_EMISSION_SOURCE_DIR`
+  override, in `compile_code_packages.sh`. The Docker files no longer pass
+  that option or delete the clone. A photon build now needs network access
+  at configure time, but no longer needs Git.
+- The new input `emission_emin` (GeV/fm³, default 0) is in `music_dict`.
+  Only cells with e above it emit. A positive value keeps the hydro running
+  after freeze-out until every cell is below it.
+- Checks: MUSIC `00e9a6b` configured with `-Dphoton_emission=ON`, downloaded
+  the photon package and built on macOS. The workflow check below was
+  repeated with the new binary and `emission_emin 0`. All 132 photon and
+  dilepton spectrum files were byte-identical to the `478ca98` run. With
+  `emission_emin 0.3` the run continued past freeze-out until
+  e < 0.3 GeV/fm³, and the integrated photon yield dropped by 0.4 %.
+
 ## Changes
 
 ### Packages and build

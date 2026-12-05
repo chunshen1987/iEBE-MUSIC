@@ -35,7 +35,6 @@ RUN ulimit -s unlimited \
     && cmake -S . -B build -Dlink_with_lib=OFF -Dcuda=ON \
         -DCMAKE_CUDA_ARCHITECTURES="${CUDAARCHS}" \
         -Dphoton_emission="${MUSIC_PHOTON_EMISSION}" \
-        -DPHOTON_EMISSION_SOURCE_DIR="$PWD/photonEmission_hydroInterface" \
     && cmake --build build --parallel 4 \
     && cmake --install build
 

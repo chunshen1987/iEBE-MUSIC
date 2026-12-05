@@ -1606,8 +1606,6 @@ exit "$status"
         codes = self.directory / "build"
         for name in packages:
             (codes / f"{name}_code").mkdir(parents=True)
-        # MUSIC builds the photon emission from this repository.
-        (codes/"MUSIC_code/photonEmission_hydroInterface").mkdir()
         shutil.copy2(ROOT / "codes/compile_code_packages.sh", codes)
         for name in ("MUSIC_code/example_inputfiles/IPGlasma_2D/music_input_mode_2",
                      "MUSIC_code/utilities/sweeper.sh",
@@ -1698,12 +1696,11 @@ exit "$status"
                 self.assert_exit(build(), 0)
                 arguments = log.read_text().splitlines()
                 self.assertIn(f"-Dphoton_emission={expected}", arguments)
-                self.assertEqual(
+                # MUSIC's CMake downloads the photon package itself.
+                self.assertFalse(
                     any(
-                        argument.startswith("-DPHOTON_EMISSION_SOURCE_DIR=/")
-                        and argument.endswith(
-                            "/MUSIC_code/photonEmission_hydroInterface")
-                        for argument in arguments), expected == "ON")
+                        argument.startswith("-DPHOTON_EMISSION_SOURCE_DIR")
+                        for argument in arguments))
                 self.assertEqual((codes/"MUSIC_code/ph_rates").is_dir(),
                                  expected == "ON")
         for name in ("osg", "ubuntu"):
