@@ -101,8 +101,10 @@ fi
         "${music_photon_options[@]}"
     make -j${number_of_cores_to_compile}
     make install
-    # MUSIC reads the photon rate tables from ph_rates/ in its run folder.
-    # Stage them outside the build folder, which the images remove.
+    # MUSIC reads the photon rate tables from ph_rates/ in its run folder,
+    # and only without them from build/photon_emission_upstream/. Stage them
+    # outside the build folder, which the images remove; generate_jobs.py
+    # links them into each event's MUSIC folder.
     rm -fr ../ph_rates
     if [ "${music_photon_emission}" = "ON" ]; then
         cp -r photon_emission_upstream/ph_rates ..

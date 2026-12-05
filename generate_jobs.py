@@ -699,20 +699,22 @@ def generate_event_folders(initial_condition_database, initial_condition_type,
 
     if para_dict.control_dict['compute_photon_emission']:
         # MUSIC computes the photons in memory. It reads the photon parameter
-        # file and the rate tables in ph_rates/ from its run folder.
+        # file and the rate tables in ph_rates/ from its run folder, and
+        # only without them falls back to the copies in its build folder,
+        # which the container images remove. Link the staged tables.
         if not path.isdir(path.join(code_path, "MUSIC_code", "ph_rates")):
             raise ValueError(
                 "compute_photon_emission needs MUSIC built with photon "
                 "emission (codes/MUSIC_code/ph_rates is missing)")
         # Not a *.dat file in the MUSIC folder, which sweeper.sh moves
-        # into the results after each event.
+        # into the results after each event (default photonParameters.input).
         emission_file = path.join(
             event_folder, "MUSIC",
             str(para_dict.music_dict['emission_parameter_file']))
         makedirs(path.dirname(emission_file), exist_ok=True)
         shutil.copyfile(
             path.join(param_folder, 'photonEmission_hydroInterface',
-                      'parameters.dat'), emission_file)
+                      'photonParameters.input'), emission_file)
         link_package_files(path.join(code_path, "MUSIC_code"),
                            path.join(event_folder, "MUSIC"), ("ph_rates",),
                            relative_links)

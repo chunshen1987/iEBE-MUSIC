@@ -314,7 +314,8 @@ class JobGenerationTests(TestCase):
             original.replace(
                 "'walltime': '04:12:00'", "'walltime': '04:12:00', "
                 "'compute_photon_emission': True")
-            + "photon_dict = {'norder': 6, 'T_sw_low': 0.17, 'alpha_s': 0.3}\n"
+            + "photon_dict = {'norder': 6, 'T_sw_low': 0.17, 'alpha_s': 0.3,"
+            " 'delta_y_max': 2.5}\n"
             "music_dict = {'EM_Rate_T_sw_high': 0.18}\n")
         # MUSIC built without photon emission has no rate tables.
         result = self.generate()
@@ -330,11 +331,13 @@ class JobGenerationTests(TestCase):
                 "EM_np  12", "EMRate_alphaS  0.3", "EM_turn_on_dilepton  1",
                 "EM_dilepton_rate_order  1", "EM_Rate_T_sw  0.17",
                 "EM_Rate_T_sw_high  0.18", "output_evolution_data  0",
-                "emission_parameter_file  photon_emission/parameters.dat"):
+                "EM_delta_y_max  2.5",
+                "emission_parameter_file  photonParameters.input"):
             self.assertIn(setting, music)
         self.assertTrue((job/"MUSIC/ph_rates/rate.dat").resolve().is_file())
-        photon = (job/"MUSIC/photon_emission/parameters.dat").read_text()
+        photon = (job/"MUSIC/photonParameters.input").read_text()
         self.assertIn("norder = 6\n", photon)
+        self.assertIn("delta_y_max = 2.5\n", photon)
         self.assertFalse((job/"run_photon.sh").exists())
         self.assertFalse((job/"photonEmission_hydroInterface").exists())
         self.assertIn("collect_emission", (job/"run_hydro.sh").read_text())

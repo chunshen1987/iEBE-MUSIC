@@ -270,7 +270,7 @@ kompost_dict = {
     },
 }
 
-# MUSIC: every input parameter of the pinned MUSIC (355d0b1). The entries
+# MUSIC: every input parameter of the pinned MUSIC (39fd871). The entries
 # not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
 # does not change a run. Inputs whose MUSIC default follows from another input
 # are left as comments: setting them here would fix that default.
@@ -458,9 +458,10 @@ music_dict = {
     # and the temperature cuts; the EM_ settings take precedence over their
     # counterparts there.
     'turn_on_EM_emission': 0,  # set by compute_photon_emission
-    # the photon_dict parameter file, relative to the MUSIC folder; not a
-    # *.dat file in that folder, which sweeper.sh moves after every event
-    'emission_parameter_file': 'photon_emission/parameters.dat',
+    # the photon_dict parameter file, relative to the MUSIC folder (MUSIC's
+    # default name; called parameters.dat before MUSIC 39fd871); not a *.dat
+    # file in that folder, which sweeper.sh moves after every event
+    'emission_parameter_file': 'photonParameters.input',
     'emission_every_N_timesteps': 1,  # hydro steps per emission slice
     'emission_every_N_x': 1,  # hydro cells per emission sample in x
     'emission_every_N_y': 1,  # hydro cells per emission sample in y
@@ -477,6 +478,9 @@ music_dict = {
     'EM_photon_q_f': 4.0,  # maximum p_T of photons and dileptons (GeV)
     'EM_photon_y_i': 0.,  # minimum photon rapidity
     'EM_photon_y_f': 0.,  # maximum photon rapidity
+    # a cell emits only at momentum rapidities within EM_delta_y_max of its
+    # longitudinal flow rapidity (<= 0: no cut)
+    'EM_delta_y_max': 3.,
     'EM_dilepton_mass_i': 1.0,  # minimum dilepton invariant mass (GeV)
     'EM_dilepton_mass_f': 3.0,  # maximum dilepton invariant mass (GeV)
     'EM_dilepton_y_i': 0.,  # minimum dilepton rapidity
@@ -568,7 +572,7 @@ music_dict = {
 # turn_off_transverse_flow (0) and enable_polyakov_suppression (0). Its
 # music_dict EM_ settings replace np, nphi, nrapidity, nMInv, norder,
 # alpha_s, turn_on_dilepton, dilepton_rate_order, photon_q_i/f,
-# photon_y_i/f, dilepton_mass_i/f, dilepton_y_i/f, dileptonType,
+# photon_y_i/f, delta_y_max, dilepton_mass_i/f, dilepton_y_i/f, dileptonType,
 # turn_on_muB, HydroinfoVisflag and T_sw_low/high. A value that a user file
 # or a parameter file sets for one of these here is passed on to the EM_
 # setting, unless music_dict of the user file sets that EM_ setting itself.
@@ -600,6 +604,8 @@ photon_dict = {
     'photon_phi_q_f': 6.2831853,  # the largest angle of photon momentum
     'photon_y_i': 0.0,  # the smallest photon rapidity
     'photon_y_f': 0.0,  # the largest photon rapidity
+    'delta_y_max': 3.,  # skip cell emission at |y - Y_cell| > delta_y_max,
+    # with Y_cell the cell's longitudinal flow rapidity (<= 0: no cut)
     'nMInv': 11,  # number of points for dilepton invariant mass
     'dilepton_mass_i': 1.0,  # the smallest dilepton mass (GeV)
     'dilepton_mass_f': 3.0,  # the largest dilepton mass (GeV)
@@ -905,7 +911,7 @@ hadronic_afterburner_toolkit_dict = {
 Parameters_list = [(ipglasma_dict, "input", 3), (kompost_dict, "setup.ini", 4),
                    (mcglauber_dict, "input", 0),
                    (music_dict, "music_input_mode_2", 2),
-                   (photon_dict, "parameters.dat", 1),
+                   (photon_dict, "photonParameters.input", 1),
                    (iss_dict, "iSS_parameters.dat", 1),
                    (hadronic_afterburner_toolkit_dict, "parameters.dat", 1)]
 
@@ -942,6 +948,7 @@ photon_dict_music_keys = {
     'photon_q_f': 'EM_photon_q_f',
     'photon_y_i': 'EM_photon_y_i',
     'photon_y_f': 'EM_photon_y_f',
+    'delta_y_max': 'EM_delta_y_max',
     'dilepton_mass_i': 'EM_dilepton_mass_i',
     'dilepton_mass_f': 'EM_dilepton_mass_f',
     'dilepton_y_i': 'EM_dilepton_y_i',

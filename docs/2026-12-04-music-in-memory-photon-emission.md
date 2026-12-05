@@ -35,6 +35,51 @@ this note describes the `478ca98` update.
   `emission_emin 0.3` the run continued past freeze-out until
   e < 0.3 GeV/fm³, and the integrated photon yield dropped by 0.4 %.
 
+**Update: MUSIC `39fd871`.** MUSIC is now pinned at
+[`39fd871`](https://github.com/MUSIC-fluid/MUSIC/commit/39fd8715027421eb1e162f6dfbd13f68d9ca00ec),
+which moves the photon package from `719c532` to
+[`2dad007`](https://github.com/chunshen1987/photonEmission_hydroInterface/commit/2dad007e4093d3170e5135ceef90f0c85abd9524).
+Upstream changes (from the MUSIC commit messages and diff, not rerun here):
+OpenMP threads add the sampled cells to the photon package (reproducible for
+a fixed `OMP_NUM_THREADS`), the shear stress is passed in the cell's Cartesian
+frame (outputs change by at most 4.5 × 10⁻¹⁰ of each file's maximum), and a
+rapidity cut `delta_y_max` skips emission far from a cell's flow rapidity.
+
+- **Parameter file name.** The photon package renamed `parameters.dat` to
+  `photonParameters.input`, which is also MUSIC's new default
+  `emission_parameter_file`. `photon_dict` is now written to
+  `model_parameters/photonEmission_hydroInterface/photonParameters.input`,
+  and `generate_jobs.py` copies it to `MUSIC/photonParameters.input`.
+  The master `emission_parameter_file` is now `photonParameters.input`
+  (was `photon_emission/parameters.dat`). The `photon_emission/` subfolder
+  is no longer needed: `sweeper.sh` moves only `*.dat`, `*.err` and `*.log`
+  files. A user file that still sets `emission_parameter_file` gets the
+  `photon_dict` file at that path, as before.
+- **Rate folder.** MUSIC now passes the rate directory to the package
+  (`ParameterReader::setRatePath`). It uses `ph_rates/` in the run folder if
+  present, and otherwise the copy CMake extracted to
+  `MUSIC_code/build/photon_emission_upstream/` (compiled-in absolute path,
+  `MUSIC_PHOTON_DATA_DIR`). The same fallback applies to the parameter file.
+  The container images delete the build folder, so the framework keeps
+  staging `MUSIC_code/ph_rates` in `compile_code_packages.sh` and linking it
+  into each event's `MUSIC/` folder, where it takes precedence. The comments
+  in both scripts now describe this order. MUSIC prints the parameter file
+  and rate path it uses in the hydro log.
+- **New input** `EM_delta_y_max` = 3 in `music_dict` (MUSIC and package
+  default; ≤ 0 disables the cut). The package documents a change in photon
+  yields below 3 × 10⁻⁴ at q ≥ 0.2 GeV with the cut at 3. `photon_dict`
+  gains `delta_y_max` = 3, which maps to `EM_delta_y_max` like the other
+  `photon_dict` settings. Earlier runs had no cut, so default photon results
+  can differ from the `355d0b1` pin at that level.
+- **Checks.** Every `music_dict` key appears as an input name in MUSIC
+  `39fd871`'s `src/read_in_parameters.cpp`. The photon job-generation test
+  now sets `photon_dict['delta_y_max'] = 2.5` and checks
+  `EM_delta_y_max  2.5` and `emission_parameter_file  photonParameters.input`
+  in `music_input_mode_2`, `delta_y_max = 2.5` in
+  `MUSIC/photonParameters.input`, and the `ph_rates` link. The full suite
+  (`python3 -m pytest tests`, 76 tests) passed. MUSIC `39fd871` was not built
+  or run here; a photon build and a fixed-seed event remain to be checked.
+
 **Update: MUSIC `355d0b1`.** MUSIC is now pinned at
 [`355d0b1`](https://github.com/MUSIC-fluid/MUSIC/commit/355d0b1a393447858b41bdf02fc3d01d8f2099a4),
 which moves the photon package from `9ee6fd5` to
@@ -147,7 +192,8 @@ which moves the photon package from `9ee6fd5` to
   look-ahead (producer) threads, not on the consumer threads.
 - For photon jobs, `generate_jobs.py` links `MUSIC_code/ph_rates` into the
   event's `MUSIC/` folder. It copies the `photon_dict` parameter file to
-  `MUSIC/photon_emission/parameters.dat`, which is the master value of
+  `MUSIC/photonParameters.input` (since MUSIC `39fd871`; before,
+  `MUSIC/photon_emission/parameters.dat`), the master value of
   `emission_parameter_file`. A top-level `*.dat` file in `MUSIC/` would be
   moved away by `sweeper.sh` after the first event of a job. Generation stops
   with a clear message if MUSIC was built without the photon emission.
