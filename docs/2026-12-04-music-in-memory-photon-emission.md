@@ -35,6 +35,26 @@ this note describes the `478ca98` update.
   `emission_emin 0.3` the run continued past freeze-out until
   e < 0.3 GeV/fm³, and the integrated photon yield dropped by 0.4 %.
 
+**Update: MUSIC `28103ba`.** MUSIC is now pinned at
+[`28103ba`](https://github.com/MUSIC-fluid/MUSIC/commit/28103baf0b4e2e718225e302dfa539a804b64fb4),
+two commits after `39fd871`; the photon package stays at `2dad007`.
+Upstream changes (from the MUSIC diff, not rerun here):
+
+- **Emission strides follow beastMode.** With `beastMode` 2 and 3, each
+  doubling of Δτ halves `emission_every_N_timesteps`, and each coarsening of
+  the transverse grid halves `emission_every_N_x` and `emission_every_N_y`
+  (integer division, minimum 1; an axis with one cell is left alone). An
+  emission frame thus keeps its time and transverse extent, exactly for even
+  strides. The beastMode log message prints the new strides. The master
+  `music_dict` strides are 1, so default runs are unchanged; a user file with
+  larger strides and `beastMode` 2 or 3 now samples finer after a
+  coarsening than with `39fd871`. A comment in `music_dict` records this.
+- **Metal build.** The macOS Metal backend silences the `fastMathEnabled`
+  deprecation warning; no change in results.
+- **Checks.** No input names were added or removed, so `music_dict` is
+  unchanged apart from the comments. The full suite (`python3 -m pytest
+  tests`, 76 tests) passed. MUSIC `28103ba` was not built or run here.
+
 **Update: MUSIC `39fd871`.** MUSIC is now pinned at
 [`39fd871`](https://github.com/MUSIC-fluid/MUSIC/commit/39fd8715027421eb1e162f6dfbd13f68d9ca00ec),
 which moves the photon package from `719c532` to

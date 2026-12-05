@@ -270,7 +270,7 @@ kompost_dict = {
     },
 }
 
-# MUSIC: every input parameter of the pinned MUSIC (39fd871). The entries
+# MUSIC: every input parameter of the pinned MUSIC (28103ba). The entries
 # not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
 # does not change a run. Inputs whose MUSIC default follows from another input
 # are left as comments: setting them here would fix that default.
@@ -462,6 +462,9 @@ music_dict = {
     # default name; called parameters.dat before MUSIC 39fd871); not a *.dat
     # file in that folder, which sweeper.sh moves after every event
     'emission_parameter_file': 'photonParameters.input',
+    # with beastMode 2 and 3, MUSIC halves the time stride with each dtau
+    # doubling and the x and y strides with each grid coarsening (minimum 1),
+    # so that an emission frame keeps its time and transverse extent
     'emission_every_N_timesteps': 1,  # hydro steps per emission slice
     'emission_every_N_x': 1,  # hydro cells per emission sample in x
     'emission_every_N_y': 1,  # hydro cells per emission sample in y
