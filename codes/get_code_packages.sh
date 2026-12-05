@@ -17,7 +17,7 @@ get_pinned() {
 
 # download 3DMCGlauber
 get_pinned https://github.com/chunshen1987/3dMCGlauber \
-    7ad59b4a6cbfe746f972bf00614d13c11eb714d3 3dMCGlauber_code
+    50405a1939869d6cef58f2b6ca86797d19285171 3dMCGlauber_code
 
 # download IPGlasma (devel branch)
 get_pinned https://github.com/schenke/ipglasma \
@@ -29,7 +29,7 @@ get_pinned https://github.com/chunshen1987/KoMPoST \
 
 # download MUSIC (gpu branch)
 get_pinned https://github.com/MUSIC-fluid/MUSIC \
-    cde110b03c512b92137062a044f7d9e180c58a65 MUSIC_code
+    8e7bfa0e19d204d305b82cdd56ba7ed3db2e82e3 MUSIC_code
 
 # MUSIC's CMake downloads the photonEmission_hydroInterface revision it pins
 # (cmake/PhotonEmission.cmake) when it is built with photon_emission=ON.

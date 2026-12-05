@@ -201,6 +201,11 @@ mcglauber_dict = {
     # the relative probility to put an electric charge in the string
     # rather than at the wounded nucleon remnant
     'FSelectricChargeInStringProb': 0.2,
+    # rest mass per unit baryon charge (GeV) in the 3D-Glauber energy
+    # profiles and estimators (0: off); a baryon charge takes up to
+    # |B| m cosh(y_B) from its own string row. Set it equal to MUSIC's
+    # string_baryon_rest_mass to keep the estimators consistent with hydro
+    'baryon_rest_mass': 0.,
     'BG': 4.,  # Gaussian width for sampling the valence quark positions
     'shadowing_factor':
         1.0,  # a shadowning factor for producing strings from multiple scatterings
@@ -270,7 +275,7 @@ kompost_dict = {
     },
 }
 
-# MUSIC: every input parameter of the pinned MUSIC (cde110b). The entries
+# MUSIC: every input parameter of the pinned MUSIC (8e7bfa0). The entries
 # not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
 # does not change a run. Inputs whose MUSIC default follows from another input
 # are left as comments: setting them here would fix that default.
@@ -332,6 +337,9 @@ music_dict = {
     'string_dump_mode': 1,  # how the string energy is deposited
     'string_source_tau_max': 10.,  # string sources later than this (fm/c)
     # are deposited at this time
+    'string_baryon_rest_mass': 0.,  # rest mass per unit baryon charge (GeV)
+    # of a string (0: off): the baryon is put on its string and takes up to
+    # |B| m cosh(y_B) of its own string row's energy
     'string_tilt_update': 0,  # flag to update the tilt of the strings
     'string_quench_factor': 0.,  # energy loss factor of the strings
     'parton_quench_factor': 1.,  # energy loss factor of the partons
