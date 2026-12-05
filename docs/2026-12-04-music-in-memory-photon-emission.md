@@ -35,6 +35,25 @@ this note describes the `478ca98` update.
   `emission_emin 0.3` the run continued past freeze-out until
   e < 0.3 GeV/fm³, and the integrated photon yield dropped by 0.4 %.
 
+**Update: MUSIC `cde110b`.** MUSIC is now pinned at
+[`cde110b`](https://github.com/MUSIC-fluid/MUSIC/commit/cde110b03c512b92137062a044f7d9e180c58a65),
+one commit after `28103ba`. It only moves the photon package from `2dad007`
+to
+[`d5800d5`](https://github.com/chunshen1987/photonEmission_hydroInterface/commit/d5800d55515d11ce21bdf74aded9a17885d36ba8)
+and updates the archive hash. Upstream changes (from the diffs, not rerun
+here):
+
+- **Conformal cells.** The QGP bulk input is Π/(e + P) divided by
+  15(1/3 − cₛ²), which is singular when cₛ² = 1/3. A cell with nonzero Π and
+  |1/3 − cₛ²| at or below the float epsilon used to stop the run
+  (`EXIT_FAILURE` in `mode12_qgp_bulk_input`); since `d5800d5` such a cell
+  gets no QGP bulk viscous correction. Runs that finished before are
+  unchanged; runs with a conformal EoS and bulk viscosity no longer abort.
+- **Checks.** No MUSIC or photon input names changed, so `music_dict` and
+  `photon_dict` are unchanged apart from the pinned revision in the comment.
+  The full suite (`python3 -m pytest tests`, 76 tests) passed. MUSIC
+  `cde110b` was not built or run here.
+
 **Update: MUSIC `28103ba`.** MUSIC is now pinned at
 [`28103ba`](https://github.com/MUSIC-fluid/MUSIC/commit/28103baf0b4e2e718225e302dfa539a804b64fb4),
 two commits after `39fd871`; the photon package stays at `2dad007`.
