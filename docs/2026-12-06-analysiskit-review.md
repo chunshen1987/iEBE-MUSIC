@@ -379,12 +379,43 @@ Checks:
 - All 24 edited scripts pass YAPF with no diff and `pyflakes` with no new
   warnings.
 
+### Output files on reruns (A.8, 2026-12-06)
+
+The 26 `analyze_*.py` scripts (top level and `ALICE_*/`) now track the
+files they write in a module-level `written_files` set. The first write of
+a file in a run opens it with `'w'` and writes the header. Later
+centrality bins of the same run append to it. This replaces the
+`path.isfile` test (74 sites), which also appended to files left by an
+earlier run. The `Ncoll.dat` writers in the photon and dilepton scripts
+used `icen == 0` and now use the same rule; before, they lost the header
+when the first bin was empty. The `os.path` imports this left unused were
+removed. The `average_event_*` scripts were already safe and are
+unchanged: the spin script writes into a fresh folder, and the LHC and
+RHIC scripts write each centrality folder with `'w'` and skip existing
+folders.
+
+Check:
+
+- Five scripts were each run twice in the same folder:
+  `analyze_vnch_inte.py`, `analyze_thermal_dileptons.py`,
+  `analyze_rapiditydistributions.py`, and `analyze_eccn.py` on the 60-event
+  database, and `analyze_nonlinear_coef_v4.py` on the 6000-event database.
+- Every output file is byte-identical after the second run, with one header
+  and one row per centrality bin (11 rows in `vn2_sub.dat`, `Ncoll.dat`,
+  and `nonLinearV4_2sub_diag.dat`).
+- The previous `analyze_vnch_inte.py` gives 22 rows in `vn2_sub.dat` after
+  two runs.
+- All edited files pass YAPF with no diff and `pyflakes` with no new
+  warnings.
+
 ## Remaining suggestions (not applied)
 
 - The averaging scripts should report clearly when no event passes
   `check_an_event_is_good`.
+- `analyze_NchpTCorr.py` writes `Nch_pT.dat` with `'w'` for each
+  centrality bin. That is safe on reruns, but with more than one bin only
+  the last one is kept.
 - Not changed:
-  - Output files that are appended on reruns (A.8).
   - The identified-particle gap vn{2} labeling (A.6).
   - The `calculate_vn_eta` reference normalization (A.7).
   - The smaller items in A.9.

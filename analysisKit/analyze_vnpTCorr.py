@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 
 import sys
-from os import path
 import pickle
 import numpy as np
+
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
 
 
 def help_message():
@@ -143,10 +146,11 @@ def calculate_rhon(dataArr1, dataArr2, dataArr3, outputFileHeader: str,
     dN_err = np.std(dataArr2[:, 0] + dataArr3[:, 0])/np.sqrt(nev)
 
     outputFileName = outputFileHeader + "v2pTCorr.dat"
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  rho_2  cov(Q2^2 pT)  var(Q2^2)  var(PT)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in rho2Results:
@@ -155,10 +159,11 @@ def calculate_rhon(dataArr1, dataArr2, dataArr3, outputFileHeader: str,
     f.close()
 
     outputFileName = outputFileHeader + "v3pTCorr.dat"
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  rho_3  cov(Q3^2 pT)  var(Q3^2)  var(PT)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in rho3Results:
@@ -167,10 +172,11 @@ def calculate_rhon(dataArr1, dataArr2, dataArr3, outputFileHeader: str,
     f.close()
 
     outputFileName = outputFileHeader + "v4pTCorr.dat"
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  rho_4  cov(Q4^2 pT)  var(Q4^2)  var(PT)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in rho4Results:

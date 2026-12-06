@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 
 import sys
-from os import path
 import pickle
 import numpy as np
+
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
 
 
 def help_message():
@@ -36,10 +39,11 @@ def calculate_dNdeta(etaArr, dNdetaArr, outputFileName: str) -> None:
     dNMean = np.mean(dNdetaArr, axis=0)
     dNerr = np.std(dNdetaArr, axis=0)/np.sqrt(len(dNdetaArr[:, 0]))
 
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# eta  dN/deta  dN/deta_err\n")
     for ieta in range(len(etaArr)):
         f.write("{:.3f}  {:.5e}  {:.5e}\n".format(etaArr[ieta], dNMean[ieta],
@@ -56,10 +60,11 @@ def calculate_dETdeta(etaArr, dETdetaArr, outputFileName: str) -> None:
     dETMean = np.mean(dETdetaArr, axis=0)
     dETerr = np.std(dETdetaArr, axis=0)/np.sqrt(len(dETdetaArr[:, 0]))
 
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# eta  dET/deta  dET/deta_err\n")
     for ieta in range(len(etaArr)):
         f.write("{:.3f}  {:.5e}  {:.5e}\n".format(etaArr[ieta], dETMean[ieta],

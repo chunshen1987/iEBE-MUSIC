@@ -2,7 +2,10 @@
 
 import pickle
 import numpy as np
-from os import path
+
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
 import sys
 
 
@@ -100,10 +103,11 @@ def calculateNonLinearResponseV4_2sub(vn_data_array1, vn_data_array2,
 
     dN_mean = np.real(np.mean(vn_data_array1[:, 0] + vn_data_array2[:, 0]))
     dN_err = (np.std(vn_data_array1[:, 0] + vn_data_array2[:, 0])/np.sqrt(nev))
-    if path.isfile(outputFileNameV4):
+    if outputFileNameV4 in written_files:
         f = open(outputFileNameV4, 'a')
     else:
         f = open(outputFileNameV4, 'w')
+        written_files.add(outputFileNameV4)
         f.write("# cen  Nch  Re{chi_422}  Re{chi_413}  "
                 + "v4L_rms  Im{chi_422}  Im{chi_413}\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))

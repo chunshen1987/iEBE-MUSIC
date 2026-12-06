@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 import sys
-from os import path
 import pickle
 import numpy as np
+
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
 
 
 def help_message():
@@ -173,11 +176,12 @@ for icen in range(len(centralityCutList) - 1):
     dilepton_dv2dM = np.array(dilepton_dv2dM).reshape(-1, nM)
     QnArrEta = np.array(QnArrEta)
 
-    if icen == 0:
-        f = open("Ncoll.dat", 'w')
-        f.write("# centrality  Ncoll  Ncoll_err\n")
-    else:
+    if "Ncoll.dat" in written_files:
         f = open("Ncoll.dat", 'a')
+    else:
+        f = open("Ncoll.dat", 'w')
+        written_files.add("Ncoll.dat")
+        f.write("# centrality  Ncoll  Ncoll_err\n")
     f.write(
         f"{cenBinMid} {np.mean(Ncoll):.3e} {np.std(Ncoll)/np.sqrt(nev):.3e}\n")
 

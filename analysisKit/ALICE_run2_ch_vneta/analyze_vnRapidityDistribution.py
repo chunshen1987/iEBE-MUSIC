@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 
 import sys
-from os import path
 import pickle
 import numpy as np
+
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
 
 
 def help_message():
@@ -94,10 +97,11 @@ def calculate_vneta(etaArr, dataArr, dataRef, etaRef, nOrder,
 
     vnMean, vnErr = computeJKMeanandErr(vnEta_array)
 
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# eta  v_n(eta)  v_n(eta)_err\n")
     for ieta in range(nEta):
         f.write("{:.3f}  {:.5e}  {:.5e}\n".format(etaArr[ieta], vnMean[ieta],

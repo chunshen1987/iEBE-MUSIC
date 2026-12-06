@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 
 import sys
-from os import path
 import pickle
 import numpy as np
+
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
 
 
 def help_message():
@@ -31,10 +34,11 @@ def calculate_pid_dN(dN_data_array, outputFilename, cenLabel):
     dN_mean = np.mean(dN_data_array, axis=0)
     dN_err = np.std(dN_data_array, axis=0)/np.sqrt(nev)
 
-    if path.isfile(outputFilename):
+    if outputFilename in written_files:
         f = open(outputFilename, 'a')
     else:
         f = open(outputFilename, 'w')
+        written_files.add(outputFilename)
         f.write("# cen  ch  pi+  pi-  K+  K-  p  pbar\n")
     f.write("{:.3f}".format(cenLabel))
     for i in range(len(dN_mean)):
@@ -53,10 +57,11 @@ def calculate_ET(ET_data_array, outputFilename, cenLabel):
     ET_mean = np.mean(ET_data_array, axis=0)
     ET_err = np.std(ET_data_array, axis=0)/np.sqrt(nev)
 
-    if path.isfile(outputFilename):
+    if outputFilename in written_files:
         f = open(outputFilename, 'a')
     else:
         f = open(outputFilename, 'w')
+        written_files.add(outputFilename)
         f.write("# cen  ET  ET_err\n")
     f.write(f"{cenLabel:.3f}  {ET_mean:.5e}  {ET_err:.5e}\n")
     f.close()
@@ -72,10 +77,11 @@ def calculate_pid_meanpT(pT_data_array, outputFilename, cenLabel):
     meanpT_mean = np.mean(pT_data_array, axis=0)
     meanpT_err = np.std(pT_data_array, axis=0)/np.sqrt(nev)
 
-    if path.isfile(outputFilename):
+    if outputFilename in written_files:
         f = open(outputFilename, 'a')
     else:
         f = open(outputFilename, 'w')
+        written_files.add(outputFilename)
         f.write("# cen  ch  pi+  pi-  K+  K-  p  pbar\n")
     f.write("{:.3f}".format(cenLabel))
     for i in range(len(meanpT_mean)):
@@ -164,10 +170,11 @@ def calculateSymmetricCumulant2sub(vn_data_array1, vn_data_array2,
     ]
     dN_mean = np.real(np.mean(vn_data_array1[:, 0] + vn_data_array2[:, 0]))
     dN_err = (np.std(vn_data_array1[:, 0] + vn_data_array2[:, 0])/np.sqrt(nev))
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  SC(23)  NSC(23)  SC(24)  NSC(24)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -253,10 +260,11 @@ def calculateNonLinearResponseV2_2sub(vn_data_array1, vn_data_array2,
 
     dN_mean = np.real(np.mean(vn_data_array1[:, 0] + vn_data_array2[:, 0]))
     dN_err = (np.std(vn_data_array1[:, 0] + vn_data_array2[:, 0])/np.sqrt(nev))
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  v2L  v_211  rho_211  chi211\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -344,10 +352,11 @@ def calculateNonLinearResponseV3_2sub(vn_data_array1, vn_data_array2,
 
     dN_mean = np.real(np.mean(vn_data_array1[:, 0] + vn_data_array2[:, 0]))
     dN_err = (np.std(vn_data_array1[:, 0] + vn_data_array2[:, 0])/np.sqrt(nev))
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  v3L  v_312  rho_312  chi312\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -432,10 +441,11 @@ def calculateNonLinearResponseV4_2sub(vn_data_array1, vn_data_array2,
 
     dN_mean = np.real(np.mean(vn_data_array1[:, 0] + vn_data_array2[:, 0]))
     dN_err = (np.std(vn_data_array1[:, 0] + vn_data_array2[:, 0])/np.sqrt(nev))
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  v4L  v_422  rho_422  chi422\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -522,10 +532,11 @@ def calculateNonLinearResponseV5_2sub(vn_data_array1, vn_data_array2,
 
     dN_mean = np.real(np.mean(vn_data_array1[:, 0] + vn_data_array2[:, 0]))
     dN_err = (np.std(vn_data_array1[:, 0] + vn_data_array2[:, 0])/np.sqrt(nev))
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  v5L  v_523  rho_523  chi523\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -661,10 +672,11 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
         C3_4_mean,
         C3_4_err,
     ]
-    if path.isfile(outputFileName_vn4):
+    if outputFileName_vn4 in written_files:
         f = open(outputFileName_vn4, 'a')
     else:
         f = open(outputFileName_vn4, 'w')
+        written_files.add(outputFileName_vn4)
         f.write("# cen  Nch  vn{4}  vn{4}_err  Cn{4}  Cn{4}_err (n=2-3)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -685,10 +697,11 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     results = [
         r2_mean, r2_err, F2_mean, F2_err, r3_mean, r3_err, F3_mean, F3_err
     ]
-    if path.isfile(outputFileName42):
+    if outputFileName42 in written_files:
         f = open(outputFileName42, 'a')
     else:
         f = open(outputFileName42, 'w')
+        written_files.add(outputFileName42)
         f.write("# cen  Nch  vn{4}/vn{2}  (vn{4}/vn{2})_err  Fn  Fn_err\n")
         f.write("# Fn = sqrt((vn{2}^2 - vn{4}^2)/(vn{2}^2 + vn{4}^2))\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
@@ -702,10 +715,11 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     gamma1_mean = np.nan_to_num(np.mean(gamma1_array))
     gamma1_err = np.nan_to_num(
         np.sqrt((nev - 1.)/nev*np.sum((gamma1_array - gamma1_mean)**2.)))
-    if path.isfile(outputFileName64):
+    if outputFileName64 in written_files:
         f = open(outputFileName64, 'a')
     else:
         f = open(outputFileName64, 'w')
+        written_files.add(outputFileName64)
         f.write("# cen  Nch  vn{6}/vn{4}  (vn{6}/vn{4})_err  "
                 + "gamma_1  gamma_1_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}  {:.5e}  {:.5e}  {:.5e}  {:.5e}\n".format(
@@ -821,10 +835,11 @@ def calculate_vn4_2sub(vn_data_array1, vn_data_array2, outputFileName_vn4,
 
     dN_mean = np.real(np.mean(vn_data_array1[:, 0] + vn_data_array2[:, 0]))
     dN_err = (np.std(vn_data_array1[:, 0] + vn_data_array2[:, 0])/np.sqrt(nev))
-    if path.isfile(outputFileName_vn4):
+    if outputFileName_vn4 in written_files:
         f = open(outputFileName_vn4, 'a')
     else:
         f = open(outputFileName_vn4, 'w')
+        written_files.add(outputFileName_vn4)
         f.write("# cen  Nch  vn{4}  vn{4}_err  Cn{4}  Cn{4}_err (n=2-3)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -846,10 +861,11 @@ def calculate_vn4_2sub(vn_data_array1, vn_data_array2, outputFileName_vn4,
     results = [
         r2_mean, r2_err, F2_mean, F2_err, r3_mean, r3_err, F3_mean, F3_err
     ]
-    if path.isfile(outputFileName42):
+    if outputFileName42 in written_files:
         f = open(outputFileName42, 'a')
     else:
         f = open(outputFileName42, 'w')
+        written_files.add(outputFileName42)
         f.write("# cen  Nch  vn{4}/vn{2}  (vn{4}/vn{2})_err  Fn  Fn_err\n")
         f.write("# Fn = sqrt((vn{2}^2 - vn{4}^2)/(vn{2}^2 + vn{4}^2))\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
@@ -874,10 +890,11 @@ def calcualte_vn_2_no_rap_gap(vn_data_array, outputFileName, cenLabel):
     vn_2_err = np.nan_to_num(np.std(np.real(corr), 0)/np.sqrt(nev)/2./vn_2)
     dN_mean = np.real(np.mean(vn_data_array[:, 0]))/2.
     dN_err = np.std(vn_data_array[:, 0])/(2.*np.sqrt(nev))
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  vn{2}  vn{2}_err (n = 1-9)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for i in range(len(vn_2)):
@@ -908,10 +925,11 @@ def calcualte_vn_2_with_gap(vn_data_array_sub1, vn_data_array_sub2,
         np.mean(vn_data_array_sub1[:, 0] + vn_data_array_sub2[:, 0]))
     dN_err = (np.std(vn_data_array_sub1[:, 0] + vn_data_array_sub2[:, 0])
               /np.sqrt(nev))
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  Nch  vn{2}  vn{2}_err (n = 1-9)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for i in range(len(vn_2)):

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 
 import sys
-from os import path
 import pickle
 import numpy as np
+
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
 
 
 def help_message():
@@ -35,10 +38,11 @@ def calcualte_eccn_2(eccn_data_array, outputFileName: str,
     en_2 = np.nan_to_num(np.sqrt(np.mean(corr, axis=0)))
     en_2_err = np.nan_to_num(np.std(corr, axis=0)/np.sqrt(nev)/2./en_2)
 
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  en{2}  en{2}_err (n = 1-6)\n")
     f.write("{:.3f}".format(cenLabel))
     for i in range(len(en_2)):
@@ -64,10 +68,11 @@ def calcualte_eccn_4(eccn_data_array, outputFileName: str,
     en4 = np.nan_to_num((-Cen4)**0.25)
     en4_err = np.nan_to_num(Cen4_err/4./(en4**3.))
 
-    if path.isfile(outputFileName):
+    if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
         f.write("# cen  en{4}  en{2}_err  Cen{4}  Cen{4}_err (n = 1-6)\n")
     f.write("{:.3f}".format(cenLabel))
     for i in range(len(en4)):
