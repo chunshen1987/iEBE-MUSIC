@@ -225,12 +225,13 @@ Fixtures were kept in the session scratch folder, not in the repository.
 
 - Nothing was run on real event databases, so the size of the biases in A.2,
   A.3, A.4, A.6, and A.7 is not quantified.
-- The column layouts of the toolkit files (`*_vndata_*`, `*_pTeta_distribution`,
-  `*_dNdeta_*`, and the HBT files) were taken from how the scripts index
-  them. They were not checked against the toolkit source pinned at `fc4a1c6`.
-- `analyze_HBTcorrelation_ebe.py`, `analyze_nonlinear_coef_v*.py`, and
-  `analyze_vnpT_3sub.py` were checked only for structure and keys. They
-  cannot run on current databases.
+- *Updated:* the toolkit source pinned at `fc4a1c6` has since been checked
+  for the `*_dNdeta_*` layout (last column = particle count), the
+  `*_pTeta_distribution` layout and header, and the HBT files (num/denorm =
+  C − 1, columns, and q grid); see the sections below. The other
+  `*_vndata_*` layouts are still inferred from how the scripts index them.
+- *Updated:* the nonlinear-response scripts, `analyze_vnpT_3sub.py`, and
+  both HBT scripts now run on fixtures; see the sections below.
 - In the p–Pb scripts, the centrality detector sign (V0A at -5.1..-2.8)
   depends on which beam the model treats as the projectile. This was not
   checked against the event generator.
@@ -562,19 +563,132 @@ Checks:
 - The LHC and RHIC scripts and both `ALICE_run2_*` copies run to the end.
   YAPF shows no diff, and `pyflakes` reports no new warnings.
 
+### Remaining items and section C (2026-12-06)
+
+The rest of the earlier "Remaining suggestions" and the robustness items in
+section C:
+
+- **Leftover A.9 items.**
+  - *`dN2 = dN1`:* no copy is left. The first commit fixed the reshape
+    typo, the gap function was removed from the LHC and RHIC scripts, and
+    every remaining gap function reads dN2 from the second subevent.
+  - *pT-weighted Vn in the producer (`weightType == 1`):* reclassified as
+    correct for its use. N·Vn = Σ_j pT_j e^{inφ_j} is exactly the STAR
+    pT-weighted flow vector (nucl-ex/0409033) that
+    `analyze_vnRapidityDistribution.py` rebuilds. Normalizing by Σ pT dN
+    would instead give Σ pT e^{inφ}/<pT>_event and reweight events. A comment
+    now says the stored vector is a pT-weighted flow vector in GeV, not a
+    vn. No values change.
+  - *`calculate_rn_eta`:* now writes all η points, adding the last one
+    (η = 7) to `*_rn_eta.dat`.
+  - *Headers:*
+    - `analyze_eccn.py` labels the ε_n{4} error `en{4}_err`.
+    - The dilepton v2(M) file's first column is `M (GeV)`.
+    - `analyze_vnpT_3sub.py` labels its spectrum column `dN/(detadpT)`;
+      it is the producer's dN/(dη dpT).
+    - 46 headers in the vn, nonlinear-response, ⟨pT⟩-fluctuation, and
+      vn–pT scripts left out the `Nch_err` column, which shifted every label
+      by one. Most also left out the error columns. They now name every
+      column. Headers marked `(n = …)` describe a block repeated per
+      harmonic, and the ratio files now say `(n = 2-3)`. The identified
+      yield and ⟨pT⟩ files name each species' error.
+- **`analyze_NchpTCorr.py`:** writes one block per centrality bin, after a
+  `# centrality lo-hi%` line, with the header once. Reruns replace the file.
+- **Spin `calculate_vn_eta`:** the spin script now builds Q_n(η) from the
+  counts in the last column, as the LHC and RHIC scripts do, and uses the
+  same self-correlation-free `calculate_vn_eta`.
+- **Ψ_n branch in the spin script:** still one of the n branches, chosen
+  per event, but seeded from CRC32 of the event name and order. Reruns now
+  give the same S^μ(φ).
+- **Averaging scripts (LHC, RHIC, spin):**
+  - The folder-exists prompt only asks on a terminal. In batch jobs the
+    existing folder is kept, as for the "N" answer.
+  - A missing dataset stops the run with the event and file named
+    (`read_event_data`).
+  - Events without the centrality-trigger file are skipped with a message.
+  - With no usable event, the script stops with an error.
+- **Hard-coded grids:**
+  - `analyze_vnRapidityDistribution.py` and `analyze_thermal_photons.py`
+    now take η from `data['global']['etaArr']` and check its length.
+  - `calcualte_inte_vn` in the LHC and RHIC scripts keeps the 0.1 GeV
+    width, which is exact for the toolkit; column 0 is the mean pT in each
+    bin, so the width cannot be rebuilt from it. It stops if the bins are
+    not about 0.1 GeV apart.
+  - The producer checks its η–pT grid against the pT-η file: the row count
+    must be nη·npT, and the `deta`/`dy` and `dpT` in the stored header must
+    match the grid spacing.
+- **HBT scripts** (checked against `src/HBT_correlation.cpp`):
+  - *Fit form:* the toolkit writes num = Σ cos(q·Δx) over same-event pairs
+    and denorm = the normalized mixed-pair count, so num/denorm = C − 1. The
+    fit λ exp(−…) without `1 +` is right.
+  - *Cross terms:* the 3D fit had used 2 q_o q_s R_os² and 2 q_o q_l R_ol²,
+    which cannot be negative. It now fits signed R²_os and R²_ol in fm², as
+    in arXiv:1403.4972. The output labels say `R_os^2[fm^2]`, and the
+    starting values are 0.
+  - *Columns:* numerator and denominator are read from the last two
+    columns. That is correct with `ecoOutput = 1` (2 columns) and with full
+    output (q columns first); the old code read q values as the
+    correlation with full output.
+  - *q grid:* it comes from the job parameters `qnpts`, `q_min`, and
+    `q_max`. The scripts now stop if the row count does not match `Nq`.
+  - *Fit failures:* a failed `curve_fit` records NaN for that KT and q cut
+    and prints a message, so the run continues.
+- **Unused code:** the four unused `computeJKMeanandErr` helpers are
+  removed. `analyze_eccn.py` no longer loads two Q-vector arrays it never
+  uses.
+
+Checks:
+
+- **Regression sweep.** Every `analyze_*.py` that runs on the test
+  databases (32 scripts, top level and `ALICE_*/`) was run in its committed
+  and its new version. All data rows are identical. Only the header lines
+  above differ, plus the comment line in `Nch_pT.dat`.
+  `analyze_pTfluct.py` is STAR-only and was compared on the STAR database.
+- **Headers.** In 40 output files, the header now names exactly as many
+  columns as the data has, counting repeated `(n = …)` blocks.
+- **Averaging scripts on the 330-event fixture.**
+  - LHC and RHIC, old and new: all 704 files are identical, except the 77
+    `*_rn_eta.dat` files, which keep their rows and add the η = 7 row.
+  - Rerun into an existing folder with stdin not a terminal: the old LHC
+    script stops with `EOFError`; the new one skips the 11 finished bins.
+  - With the trigger file removed from 5 events: 5 skip messages and 325
+    events used.
+  - With it removed from all events: "no event … passed the checks",
+    exit 1.
+  - With one identified-particle file removed: "event /event_100 has no
+    dataset particle_211_vndata_diff_y_-0.5_0.5.dat", exit 1.
+- **Spin script.**
+  - Its `calculate_vn_eta` is identical to the tested LHC version.
+  - The seeded branch gives the same choice on a second pass and splits
+    3000 events 1009/953/1038 over n = 3.
+  - On a database without spin data, it stops with the no-event error.
+- **Producer.**
+  - The ALICE database is identical to the one before these edits.
+  - STAR mode runs.
+  - A stored header with `dpT = 0.2` stops it with a message and exit
+    status 1.
+- **HBT.** 40 events, 4 KT bins, with C − 1 = λ exp(−…), λ = 0.6,
+  R_out = 5, R_side = 4.5, R_long = 6 fm, R²_os = 0, R²_ol = −4 fm²,
+  R_inv = 6 fm, and 1 % noise. Results for 0–5 %, q < 0.1 GeV:
+  - The previous script stops with `RuntimeError: Optimal parameters not
+    found`.
+  - New, 2-column files: λ 0.606, R_out 4.999, R_side 4.499,
+    R_long 6.005, R²_os +0.05, R²_ol −3.96, and 1D λ 0.610, R_inv 6.007.
+  - New, 5-column files: λ 0.605, R_out 5.001, R_side 4.507,
+    R_long 6.000, R²_os +0.04, R²_ol −4.03, and 1D λ 0.599, R_inv 5.999.
+  - `analyze_HBTcorrelation_ebe.py`: the 40 per-event fits average to
+    λ 0.600, R_out 4.999, R_side 4.500, R_long 5.999, R²_os −0.001, and
+    R²_ol −4.002.
+  - A 21³-row file stops with a message naming `Nq` and the job
+    parameters.
+- All changed files pass YAPF with no diff, and `pyflakes` reports no new
+  warnings.
+
+Not run: `analyze_thermal_photons.py` (no photon fixture) and the spin
+averaging analysis end to end (no spin-data fixture).
+
 ## Remaining suggestions (not applied)
 
-- The averaging scripts should report clearly when no event passes
-  `check_an_event_is_good`.
-- `analyze_NchpTCorr.py` writes `Nch_pT.dat` with `'w'` for each
-  centrality bin. That is safe on reruns, but with more than one bin only
-  the last one is kept.
-- Not changed:
-  - The self-correlation terms in the spin script's `calculate_vn_eta`.
-  - The A.9 items not fixed above: `calcualte_vn_2_with_gap` with
-    `dN2 = dN1` (its remaining copies), the pT-weighted Vn normalization in
-    the producer, the dropped last eta point in `calculate_rn_eta`, and the
-    mislabeled headers.
-- `analyze_vnpT_3sub.py` writes `poiSpVn[:, 0, :]`, which is dN/deta/dpT
-  from the producer, under the header `dN/(pTdpT)`. The vn(pT) values do
-  not depend on this, but the spectrum column is mislabeled.
+- The p–Pb centrality detector sign (see "Not checked and open questions")
+  needs a check against the event generator's beam convention.
+- The `*_vndata_*` column layouts are still inferred from the scripts.

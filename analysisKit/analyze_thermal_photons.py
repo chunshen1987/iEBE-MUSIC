@@ -76,7 +76,10 @@ def calculate_photon_vnpT(yArr, pTArr, photon_dN, photon_v2, rapInterval,
         method
     """
     nev, nQn, nEta = dataRef.shape
-    etaArr = np.linspace(-7, 7, nEta)
+    etaArr = data['global']['etaArr']  # the eta grid of the database
+    if len(etaArr) != nEta:
+        print(f"Error: {nEta} eta bins in the data, {len(etaArr)} in etaArr")
+        exit(1)
     etaRefMin = etaRef[0]
     etaRefMax = etaRef[1]
     etaRef1Interp = np.linspace(etaRefMin, etaRefMax, 16)

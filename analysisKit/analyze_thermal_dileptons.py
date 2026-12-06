@@ -106,7 +106,7 @@ def calculate_dilepton_dv2dM(MInvArr, photon_dN, etaArr, photon_v2, dataRef,
                results.transpose(),
                fmt="%.4e",
                delimiter="  ",
-               header="pT (GeV)  dN/dM  dN/dM_err  vn(M)  vn(M)_err")
+               header="M (GeV)  dN/dM  dN/dM_err  vn(M)  vn(M)_err")
 
 
 try:

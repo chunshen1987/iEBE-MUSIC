@@ -100,8 +100,10 @@ def calculate_pTfluct(dataArr1, dataArr2, dataArr3, dataArr4,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  <pT>  var<dpT>/<pT>^2  <dpT^3>/<dpT^2>^1.5  "
-                + "<dpT^4>/<dpT^2>^2\n")
+        f.write("# cen  Nch  Nch_err  <pT>  <pT>_err  var<dpT>/<pT>^2  "
+                "var<dpT>/<pT>^2_err  <dpT^3>/<dpT^2>^1.5  "
+                "<dpT^3>/<dpT^2>^1.5_err  <dpT^4>/<dpT^2>^2  "
+                "<dpT^4>/<dpT^2>^2_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in pTfluctResults:
         f.write("  {:.5e}".format(ires))

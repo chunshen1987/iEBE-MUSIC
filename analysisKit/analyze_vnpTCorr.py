@@ -151,7 +151,9 @@ def calculate_rhon(dataArr1, dataArr2, dataArr3, outputFileHeader: str,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  rho_2  cov(Q2^2 pT)  var(Q2^2)  var(PT)\n")
+        f.write("# cen  Nch  Nch_err  rho_2  rho_2_err  cov(Q2^2,pT)  "
+                "cov(Q2^2,pT)_err  var(Q2^2)  var(Q2^2)_err  var(pT)  "
+                "var(pT)_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in rho2Results:
         f.write("  {:.5e}".format(ires))
@@ -164,7 +166,9 @@ def calculate_rhon(dataArr1, dataArr2, dataArr3, outputFileHeader: str,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  rho_3  cov(Q3^2 pT)  var(Q3^2)  var(PT)\n")
+        f.write("# cen  Nch  Nch_err  rho_3  rho_3_err  cov(Q3^2,pT)  "
+                "cov(Q3^2,pT)_err  var(Q3^2)  var(Q3^2)_err  var(pT)  "
+                "var(pT)_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in rho3Results:
         f.write("  {:.5e}".format(ires))
@@ -177,7 +181,9 @@ def calculate_rhon(dataArr1, dataArr2, dataArr3, outputFileHeader: str,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  rho_4  cov(Q4^2 pT)  var(Q4^2)  var(PT)\n")
+        f.write("# cen  Nch  Nch_err  rho_4  rho_4_err  cov(Q4^2,pT)  "
+                "cov(Q4^2,pT)_err  var(Q4^2)  var(Q4^2)_err  var(pT)  "
+                "var(pT)_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in rho4Results:
         f.write("  {:.5e}".format(ires))

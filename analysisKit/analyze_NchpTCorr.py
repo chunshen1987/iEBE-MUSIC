@@ -5,6 +5,10 @@ from os import path
 import pickle
 import numpy as np
 
+# output files written in this run: the first write of a file truncates
+# it, so a rerun does not append to the results of an earlier run
+written_files = set()
+
 
 def help_message():
     print("Usage: {0} database_file".format(sys.argv[0]))
@@ -16,16 +20,11 @@ centralityCutList = [0, 5]
 dNcutList = []  # pre-defined Nch cut if simulation is not minimum bias
 
 
-def computeJKMeanandErr(dataArr):
-    nev = len(dataArr)
-    dataMean = np.mean(dataArr)
-    dataErr = np.sqrt((nev - 1)/nev*np.sum((dataArr - dataMean)**2))
-    return dataMean, dataErr
-
-
-def calculate_NchpTCorr(NchArr, meanpTArr) -> None:
+def calculate_NchpTCorr(NchArr, meanpTArr, cenLabel: str) -> None:
     """
         this function calculates the histrogram of mean pT vs Nch
+        every centrality bin is written as a block after a line
+        "# centrality <cenLabel>"
     """
     normalizedNchArr = NchArr/np.mean(NchArr)
     normalizedmeanpTArr = meanpTArr/np.mean(meanpTArr)
@@ -49,8 +48,14 @@ def calculate_NchpTCorr(NchArr, meanpTArr) -> None:
             NchErr[ibin] = np.std(normalizedNchArr[idx])/np.sqrt(nev)
 
     outputFileName = "Nch_pT.dat"
-    f = open(outputFileName, 'w')
-    f.write("# Nch  Nch_err  <pT>  <pT>_err  nev\n")
+    if outputFileName in written_files:
+        f = open(outputFileName, 'a')
+    else:
+        f = open(outputFileName, 'w')
+        written_files.add(outputFileName)
+        f.write("# Nch  Nch_err  <pT>  <pT>_err  nev "
+                + "(Nch and <pT> normalized by their means in the bin)\n")
+    f.write(f"# centrality {cenLabel}\n")
     for ibin in range(nBins):
         f.write(f"{NchHist[ibin]:.4e}  {NchErr[ibin]:.4e}  "
                 + f"{pTHist[ibin]:.4e}  {pTErr[ibin]:.4e}  {nevArr[ibin]}\n")
@@ -108,4 +113,6 @@ for icen in range(len(centralityCutList) - 1):
         meanpTArr.append(data[event_name]['mean_pT_ch'])
     NchArr = np.array(NchArr)
     meanpTArr = np.array(meanpTArr)
-    calculate_NchpTCorr(NchArr, meanpTArr)
+    calculate_NchpTCorr(
+        NchArr, meanpTArr, f"{centralityCutList[icen]*centralityRange:g}-"
+        + f"{centralityCutList[icen + 1]*centralityRange:g}%")

@@ -422,10 +422,14 @@ def calculateNonLinearResponseV8_2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileNameV8, 'w')
         written_files.add(outputFileNameV8)
-        f.write("# cen  Nch  Re{chi_82222}  Re{chi_8233}  Re{chi_8224}  "
-                + "Re{chi_835}  Re{chi_826}  Re{chi_844}  "
-                + "v8L_rms  Im{chi_82222}  Im{chi_8233}  Im{chi_8224}  "
-                + "Im{chi_835}  Im{chi_826}  Im{chi_844}\n")
+        f.write("# cen  Nch  Nch_err  Re{chi_82222}  Re{chi_82222}_err  "
+                "Re{chi_8233}  Re{chi_8233}_err  Re{chi_8224}  "
+                "Re{chi_8224}_err  Re{chi_835}  Re{chi_835}_err  Re{chi_826}  "
+                "Re{chi_826}_err  Re{chi_844}  Re{chi_844}_err  v8L_rms  "
+                "v8L_rms_err  Im{chi_82222}  Im{chi_82222}_err  Im{chi_8233}  "
+                "Im{chi_8233}_err  Im{chi_8224}  Im{chi_8224}_err  "
+                "Im{chi_835}  Im{chi_835}_err  Im{chi_826}  Im{chi_826}_err  "
+                "Im{chi_844}  Im{chi_844}_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))

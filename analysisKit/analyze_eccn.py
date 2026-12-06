@@ -73,7 +73,7 @@ def calcualte_eccn_4(eccn_data_array, outputFileName: str,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  en{4}  en{2}_err  Cen{4}  Cen{4}_err (n = 1-6)\n")
+        f.write("# cen  en{4}  en{4}_err  Cen{4}  Cen{4}_err (n = 1-6)\n")
     f.write("{:.3f}".format(cenLabel))
     for i in range(len(en4)):
         f.write("  {:.5e}  {:.5e}  {:.5e}  {:.5e}".format(
@@ -127,15 +127,9 @@ for icen in range(len(centralityCutList) - 1):
         centralityCutList[icen + 1]*centralityRange, nev))
     print("dNdy: {0:.2f} - {1:.2f}".format(dN_dy_cut_low, dN_dy_cut_high))
 
-    QnArr2 = []
-    QnArr3 = []
     ecc_n_Arr = []
     for event_name in selected_events_list:
-        QnArr2.append(data[event_name]['ALICE_eta_-0p8_-0p4_pT_0p2_3'])
-        QnArr3.append(data[event_name]['ALICE_eta_0p4_0p8_pT_0p2_3'])
         ecc_n_Arr.append(data[event_name]['ecc_n'])
-    QnArr2 = np.array(QnArr2)
-    QnArr3 = np.array(QnArr3)
     ecc_n_Arr = np.array(ecc_n_Arr)
 
     calcualte_eccn_2(ecc_n_Arr, "eccn2.dat", cenLabel)

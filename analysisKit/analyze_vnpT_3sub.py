@@ -80,7 +80,7 @@ def calculate_vnpT(pTArr, poiSpVn, etaArr, EPD_QnArr, etaRef, QnArr_C, QnArr_D,
                results.transpose(),
                fmt="%.4e",
                delimiter="  ",
-               header=("pT (GeV)  dN/(pTdpT)  dN/(pTdpT)_err  "
+               header=("pT (GeV)  dN/(detadpT)  dN/(detadpT)_err  "
                        + f"vn(pT)  vn(pT)_err (n = {nOrder})"))
 
 
@@ -160,7 +160,7 @@ def calculate_vnpT_3sub(pTArr, poiSpVn, etaArr, QnRefArr, etaRef1, etaRef2,
                results.transpose(),
                fmt="%.4e",
                delimiter="  ",
-               header=("pT (GeV)  dN/(pTdpT)  dN/(pTdpT)_err  "
+               header=("pT (GeV)  dN/(detadpT)  dN/(detadpT)_err  "
                        + f"vn(pT)  vn(pT)_err (n = {nOrder})"))
 
 

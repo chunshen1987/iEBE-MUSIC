@@ -3,6 +3,7 @@
 import h5py
 import sys
 import pickle
+import re
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
@@ -273,6 +274,37 @@ def calcualte_inte_Vn_eta(etaMin, etaMax, data, vnFlag=True):
     return temp_vn_array
 
 
+def check_pTeta_grid(eventGroup, fileName: str, etaArr: np.ndarray,
+                     pTArr: np.ndarray) -> None:
+    """
+        The eta and pT grids are built from the dN/deta and vn(pT) files.
+        This checks them against the pT-eta distribution they are applied
+        to: its number of rows and the bin widths in its header.
+    """
+    dataset = eventGroup.get(fileName)
+    if dataset is None:
+        print(f"Error: {eventGroup.name} has no {fileName}")
+        exit(1)
+    if dataset.shape[0] != len(etaArr)*len(pTArr):
+        print(f"Error: {fileName} has {dataset.shape[0]} rows, but the grids "
+              + f"have {len(etaArr)} eta x {len(pTArr)} pT bins")
+        exit(1)
+    header = dataset.attrs.get("header")
+    if header is None:
+        return
+    if isinstance(header, bytes):
+        header = header.decode()
+    header = str(header)
+    for label, grid in [("deta", etaArr), ("dy", etaArr), ("dpT", pTArr)]:
+        match = re.search(rf"\b{label} = ([0-9.eE+-]+)", header)
+        if match and len(grid) > 1:
+            width = float(match.group(1))
+            if abs(width - (grid[1] - grid[0])) > 1e-3*width:
+                print(f"Error: {fileName} has {label} = {width}, but the grid "
+                      + f"spacing is {grid[1] - grid[0]}")
+                exit(1)
+
+
 def calcualte_inte_Vn_pTeta(pTMin: float, pTMax: float, etaMin: float,
                             etaMax: float, data: np.ndarray, etabin: np.ndarray,
                             pTbin: np.ndarray, Nevents: int, vnOrder: int):
@@ -406,6 +438,9 @@ def calcualte_inte_Vneta_pTeta(pTMin: float, pTMax: float, data: np.ndarray,
         Qn_real_event = data[:, 2*iorder + 2].reshape(nEta, npT)
         Qn_imag_event = data[:, 2*iorder + 3].reshape(nEta, npT)
         if weightType == 1:
+            # pT-weighted flow vector per particle (GeV), not a vn: N*Vn is
+            # sum_j pT_j exp(i n phi_j), the STAR pT-weighted flow vector
+            # (nucl-ex/0409033) used in analyze_vnRapidityDistribution.py
             Vn_real_inte = (np.sum(Qn_real_event*pT_event*weights, axis=1)/N)
             Vn_imag_inte = (np.sum(Qn_imag_event*pT_event*weights, axis=1)/N)
         else:
@@ -566,6 +601,10 @@ for ievent, event_i in enumerate(eventList):
         pTMax = round(vnpT_data[-1, 0], 1)
         pTMin = round(vnpT_data[0, 0], 1)
         outdata["global"]["pTArr"] = np.linspace(pTMin, pTMax, npT)
+        check_pTeta_grid(eventGroup,
+                         f"particle_99999_pTeta_distribution{weakString}.dat",
+                         outdata["global"]["etaArr"],
+                         outdata["global"]["pTArr"])
 
     # compute dET/deta at mid-rapidity
     vn_filename = f'particle_99999_pTeta_distribution{weakString}.dat'

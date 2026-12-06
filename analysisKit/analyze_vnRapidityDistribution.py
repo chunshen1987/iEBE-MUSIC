@@ -40,7 +40,10 @@ def calculate_vneta(dataArr, dataRef, etaRef, nOrder,
         dataArr = [Nch, <pT>, Vn, totalN]
     """
     nev, nQn, nEta = dataArr.shape
-    etaArr = np.linspace(-7, 7, nEta)
+    etaArr = data['global']['etaArr']  # the eta grid of the database
+    if len(etaArr) != nEta:
+        print(f"Error: {nEta} eta bins in the data, {len(etaArr)} in etaArr")
+        exit(1)
     nQn = nQn - 3
 
     etaRefMin = etaRef[0]

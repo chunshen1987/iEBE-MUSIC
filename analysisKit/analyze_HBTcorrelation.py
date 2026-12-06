@@ -13,6 +13,8 @@ from scipy.optimize import curve_fit
 
 HBARC = 0.19733
 EPS = 1e-15
+# q grid of the toolkit HBT output: qnpts, q_min, q_max in the job
+# parameters (config/parameters_dict_master.py); checked against the data
 Nq = 31
 
 KT_values = ['0.15_0.25', '0.25_0.35', '0.35_0.45', '0.45_0.55']
@@ -34,7 +36,7 @@ q3DArr = np.array(q3DArr)
 
 header = ("# q_cut[GeV]  lambda  lambda_err  R_out[fm]  R_out_err[fm]  "
           + "R_side[fm]  R_side_err[fm]  R_long [fm]  R_long_err[fm]  "
-          + "R_os[fm]  R_os_err[fm]  R_ol[fm]  R_ol_err[fm]")
+          + "R_os^2[fm^2]  R_os^2_err[fm^2]  R_ol^2[fm^2]  R_ol^2_err[fm^2]")
 
 Reg_centrality_cut_list = [
     0., 5., 10., 20., 30., 40., 50., 60., 70., 80., 90., 100.
@@ -85,8 +87,11 @@ def gaussian_1d(q_arr, lambda_, R_inv):
     return gauss
 
 
-def gaussian_3d(q_arr, lambda_, R_out, R_side, R_long, R_os, R_ol):
-    """ the fit function is according to arXiv: 1403.4972v1 """
+def gaussian_3d(q_arr, lambda_, R_out, R_side, R_long, R2_os, R2_ol):
+    """ the fit function is according to arXiv: 1403.4972v1
+        the toolkit writes num/denorm = C - 1, so there is no 1 + offset;
+        the cross terms R2_os and R2_ol are in fm^2 and can be negative
+    """
     q_long = q_arr[:, 0]
     q_out = q_arr[:, 1]
     q_side = q_arr[:, 2]
@@ -94,11 +99,11 @@ def gaussian_3d(q_arr, lambda_, R_out, R_side, R_long, R_os, R_ol):
     R_out /= HBARC  # [1/GeV]
     R_side /= HBARC
     R_long /= HBARC
-    R_os /= HBARC
-    R_ol /= HBARC
+    R2_os /= HBARC**2  # [1/GeV^2]
+    R2_ol /= HBARC**2
     gauss = (lambda_*np.exp(-(
-        (R_out*q_out)**2 + (R_side*q_side)**2 + (R_long*q_long)**2
-        + 2.*q_out*q_side*R_os**2. + 2.*q_out*q_long*R_ol**2.)))
+        (R_out*q_out)**2 + (R_side*q_side)**2 +
+        (R_long*q_long)**2 + 2.*q_out*q_side*R2_os + 2.*q_out*q_long*R2_ol)))
 
     return gauss
 
@@ -166,7 +171,12 @@ for icen in range(len(centralityCutList) - 1):
             fileName = f'{file_i}_{KTbin}'
             event_group = hf.get(selected_events_list[0])
             temp_data = np.nan_to_num(event_group.get(f"{fileName}.dat"))
-            ndim = len(temp_data[:, 0])
+            ndim = len(temp_data[:, -2])
+            if ndim != (Nq**3 if file_i == HBTFileList[0] else Nq):
+                print(f"Error: {fileName} has {ndim} rows; the q grid in this "
+                      + f"script has Nq = {Nq} (Nq^3 rows for 3D). "
+                      + "Match Nq, qArr to the job's qnpts, q_min, q_max.")
+                exit(1)
             avgCorr = np.zeros([ndim, 2], dtype='float32')
             num = np.zeros(ndim)
             sigma_num = np.zeros(ndim)
@@ -176,10 +186,10 @@ for icen in range(len(centralityCutList) - 1):
             for ifolder, event_name in enumerate(selected_events_list):
                 event_group = hf.get(event_name)
                 temp_data = np.nan_to_num(event_group.get(f"{fileName}.dat"))
-                num += temp_data[:, 0]
-                sigma_num += temp_data[:, 0]**2.
-                denorm += temp_data[:, 1]
-                sigma_denorm += temp_data[:, 1]**2.
+                num += temp_data[:, -2]
+                sigma_num += temp_data[:, -2]**2.
+                denorm += temp_data[:, -1]
+                sigma_denorm += temp_data[:, -1]**2.
 
             num = num/nev
             denorm = denorm/nev
@@ -203,13 +213,19 @@ for icen in range(len(centralityCutList) - 1):
         for qCutMax in qCutMaxList:
             for qCutMin in qCutMinList:
                 PosIdx = (qArr > qCutMin) & (qArr < qCutMax)
-                fit_params, cov_mat = curve_fit(gaussian_1d,
-                                                qArr[PosIdx],
-                                                HBTcorr1D[PosIdx, 0],
-                                                p0=guessVals,
-                                                sigma=HBTcorr1D[PosIdx, 1],
-                                                absolute_sigma=True)
-                fit_errors = np.sqrt(np.diag(cov_mat))
+                try:
+                    fit_params, cov_mat = curve_fit(gaussian_1d,
+                                                    qArr[PosIdx],
+                                                    HBTcorr1D[PosIdx, 0],
+                                                    p0=guessVals,
+                                                    sigma=HBTcorr1D[PosIdx, 1],
+                                                    absolute_sigma=True)
+                    fit_errors = np.sqrt(np.diag(cov_mat))
+                except (RuntimeError, ValueError) as err:
+                    print(f"fit failed for KT {KTbin}, q cut "
+                          + f"({qCutMin}, {qCutMax}): {err}")
+                    fit_params = np.full(len(guessVals), np.nan)
+                    fit_errors = np.full(len(guessVals), np.nan)
                 R1Dtemp = [KTMid[iK]]
                 for x, y in zip(fit_params, fit_errors):
                     R1Dtemp += [x, y]
@@ -218,17 +234,23 @@ for icen in range(len(centralityCutList) - 1):
 
         # 3D fit
         HBTcorr3D = outdata[groupName][f"{HBTFileList[0]}_{KTbin}"]
-        guessVals = [1.0, 5., 5., 5., 0.1, 0.1]
+        guessVals = [1.0, 5., 5., 5., 0., 0.]
         for qCutMax in qCutMaxList:
             for qCutMin in qCutMinList:
                 PosIdx = (q3DArr[:, 3] > qCutMin) & (q3DArr[:, 3] < qCutMax)
-                fit_params, cov_mat = curve_fit(gaussian_3d,
-                                                q3DArr[PosIdx, :],
-                                                HBTcorr3D[PosIdx, 0],
-                                                p0=guessVals,
-                                                sigma=HBTcorr3D[PosIdx, 1],
-                                                absolute_sigma=True)
-                fit_errors = np.sqrt(np.diag(cov_mat))
+                try:
+                    fit_params, cov_mat = curve_fit(gaussian_3d,
+                                                    q3DArr[PosIdx, :],
+                                                    HBTcorr3D[PosIdx, 0],
+                                                    p0=guessVals,
+                                                    sigma=HBTcorr3D[PosIdx, 1],
+                                                    absolute_sigma=True)
+                    fit_errors = np.sqrt(np.diag(cov_mat))
+                except (RuntimeError, ValueError) as err:
+                    print(f"fit failed for KT {KTbin}, q cut "
+                          + f"({qCutMin}, {qCutMax}): {err}")
+                    fit_params = np.full(len(guessVals), np.nan)
+                    fit_errors = np.full(len(guessVals), np.nan)
                 #fit_corr = gaussian_3d(q3DArr, *fit_params)
                 R3Dtemp = [KTMid[iK]]
                 for x, y in zip(fit_params, fit_errors):

@@ -23,13 +23,6 @@ centralityCutList = [0, 5, 10, 20, 40, 60, 80, 100]
 dNcutList = []  # pre-defined Nch cut if simulation is not minimum bias
 
 
-def computeJKMeanandErr(dataArr):
-    nev, nEta = dataArr.shape
-    dataMean = np.mean(dataArr, axis=0)
-    dataErr = np.sqrt((nev - 1)/nev*np.sum((dataArr - dataMean)**2, axis=0))
-    return dataMean, dataErr
-
-
 def calculate_dNdeta(etaArr, dNdetaArr, outputFileName: str) -> None:
     """
         this function calculates the rapidity distribution of dN/deta

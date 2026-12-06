@@ -75,7 +75,8 @@ def calculateNonLinearResponseV2_2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileNameV2, 'w')
         written_files.add(outputFileNameV2)
-        f.write("# cen  Nch  Re{chi_211}  v2L_rms  Im{chi_211}\n")
+        f.write("# cen  Nch  Nch_err  Re{chi_211}  Re{chi_211}_err  v2L_rms  "
+                "v2L_rms_err  Im{chi_211}  Im{chi_211}_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))

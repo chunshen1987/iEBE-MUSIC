@@ -522,10 +522,15 @@ def calculateNonLinearResponseV9_2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileNameV9, 'w')
         written_files.add(outputFileNameV9)
-        f.write("# cen  Nch  Re{chi_9333}  Re{chi_92223}  Re{chi_9234}  "
-                + "Re{chi_9225}  Re{chi_945}  Re{chi_936}  Re{chi_927}  "
-                + "v9L_rms  Im{chi_9333}  Im{chi_92223}  Im{chi_9234}  "
-                + "Im{chi_9225}  Im{chi_945}  Im{chi_936}  Im{chi_927}\n")
+        f.write("# cen  Nch  Nch_err  Re{chi_9333}  Re{chi_9333}_err  "
+                "Re{chi_92223}  Re{chi_92223}_err  Re{chi_9234}  "
+                "Re{chi_9234}_err  Re{chi_9225}  Re{chi_9225}_err  "
+                "Re{chi_945}  Re{chi_945}_err  Re{chi_936}  Re{chi_936}_err  "
+                "Re{chi_927}  Re{chi_927}_err  v9L_rms  v9L_rms_err  "
+                "Im{chi_9333}  Im{chi_9333}_err  Im{chi_92223}  "
+                "Im{chi_92223}_err  Im{chi_9234}  Im{chi_9234}_err  "
+                "Im{chi_9225}  Im{chi_9225}_err  Im{chi_945}  Im{chi_945}_err  "
+                "Im{chi_936}  Im{chi_936}_err  Im{chi_927}  Im{chi_927}_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))

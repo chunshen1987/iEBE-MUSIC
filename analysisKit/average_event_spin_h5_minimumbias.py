@@ -6,14 +6,15 @@
      All the errors are only statistic errors
 """
 
-from sys import argv, exit
+from sys import argv, exit, stdin
 from os import path, mkdir
 from glob import glob
 from numpy import *
 import builtins  # numpy's min and max shadow the builtins
 import h5py
 import shutil
-from random import randrange
+from random import Random
+from zlib import crc32
 
 # define colors
 purple = "\033[95m"
@@ -49,7 +50,9 @@ try:
     print("output folder: %s" % avg_folder_header)
     if (path.isdir(avg_folder_header)):
         print("folder %s already exists!" % avg_folder_header)
-        var = input("do you want to delete it? [y/N]")
+        var = ""
+        if stdin.isatty():
+            var = input("do you want to delete it? [y/N]")
         if 'y' in var:
             shutil.rmtree(avg_folder_header)
         else:
@@ -59,6 +62,19 @@ try:
 except IndexError:
     print("Usage: {} database.h5 results_folder".format(argv[0]))
     exit(1)
+
+
+def read_event_data(event_group, file_name):
+    """
+        returns the dataset file_name of an event with NaN replaced by 0;
+        a missing dataset stops the analysis with a message naming it
+    """
+    data = event_group.get(file_name)
+    if data is None:
+        print("Error: event {} has no dataset {}".format(
+            event_group.name, file_name))
+        exit(1)
+    return nan_to_num(data)
 
 
 def check_an_event_is_good(h5_event):
@@ -220,28 +236,45 @@ def calculate_vn_diff_SP(QnpT_diff, Qnref):
     return vn_diff_SP
 
 
-def calculate_vn_eta(eta_array, dN_array, vn_array, eta_min, eta_max):
+def calculate_vn_eta(eta_array, Qn_rap_array, eta_min, eta_max):
     """
-        This function computes vn(eta).
+        This function computes vn(eta) with the scalar-product method.
         eta_min and eta_max specify the rapidity range of reference flow vector
+
+        Qn_rap_array[:, 0, :] holds the particle counts N(eta) summed over the
+        hadronic oversamples, and Qn_rap_array[:, n, :] the flow vectors
+        Q_n(eta) = sum_j exp(i n phi_j), so the self-correlations are removed
+        exactly:
+            vn(eta) = <Re{Q_n(eta) Q_n,ref^*} - N(eta) delta_ref(eta)>
+                      /<N(eta) N_ref - N(eta) delta_ref(eta)>
+                      /sqrt(<|Q_n,ref|^2 - N_ref>/<N_ref (N_ref - 1)>)
+        where delta_ref(eta) = 1 for the eta bins inside the reference window.
+        The statistical errors are estimated with the jackknife method.
     """
-    nev, neta = dN_array.shape
-    dN_array = dN_array.reshape((nev, 1, neta))
+    nev, nvn, neta = Qn_rap_array[:, 1:, :].shape
+    N_eta = real(Qn_rap_array[:, 0, :])
+    Qn_eta = Qn_rap_array[:, 1:, :]
     idx = (eta_array > eta_min) & (eta_array < eta_max)
-    vn_ref = (sum(dN_array[:, :, idx]*vn_array[:, :, idx], axis=2)/
-              (sum(dN_array[:, :, idx], axis=2) + 1e-15))
-    vnshape = vn_ref.shape
-    nvn = vnshape[1]
-    vn_ref = vn_ref.reshape((vnshape[0], vnshape[1], 1))
-    vn_SP_ev = real(vn_array*conj(vn_ref))
-    vn_SP_array = zeros([nev, nvn, neta])
-    for iev in range(nev):
-        array_idx = [True]*nev
-        array_idx[iev] = False
-        array_idx = array(array_idx)
-        vn_den = mean((absolute(vn_ref[array_idx, :, :]))**2., axis=0)
-        vn_SP = mean(vn_SP_ev[array_idx, :, :], axis=0)/sqrt(vn_den)
-        vn_SP_array[iev, :, :] = vn_SP
+    N_ref = sum(N_eta[:, idx], axis=1)
+    Qn_ref = sum(Qn_eta[:, :, idx], axis=2)
+    N_self = N_eta*idx.reshape((1, neta))
+
+    num = (real(Qn_eta*conj(Qn_ref.reshape((nev, nvn, 1)))) - N_self.reshape(
+        (nev, 1, neta)))
+    num_weight = N_eta*N_ref.reshape((nev, 1)) - N_self
+    ref = absolute(Qn_ref)**2. - N_ref.reshape((nev, 1))
+    ref_weight = N_ref*(N_ref - 1.)
+
+    # jackknife samples from the sums without one event
+    num_jk = sum(num, axis=0) - num
+    num_weight_jk = sum(num_weight, axis=0) - num_weight
+    ref_jk = sum(ref, axis=0) - ref
+    ref_weight_jk = sum(ref_weight) - ref_weight
+    with errstate(divide='ignore', invalid='ignore'):
+        Cn_ref = ref_jk/ref_weight_jk.reshape((nev, 1))
+        vn_SP_array = (num_jk/num_weight_jk.reshape(
+            (nev, 1, neta))/sqrt(Cn_ref).reshape((nev, nvn, 1)))
+    vn_SP_array = nan_to_num(vn_SP_array, posinf=0., neginf=0.)
     vn_SP_mean = mean(vn_SP_array, axis=0)
     vn_SP_err = sqrt((nev - 1.)/nev*sum((vn_SP_array - vn_SP_mean)**2., axis=0))
     return ([vn_SP_mean, vn_SP_err])
@@ -274,8 +307,8 @@ def analyze_Smu(hf_, eventList_, pTMin_, pTMax_, outputFolder_, icen_,
     for eventName in eventList_:
         event_group = hf_.get(eventName)
         for ifile, filename in enumerate(filelist):
-            spin_data = nan_to_num(
-                event_group.get(filename.format(vorticityType, rapType)))
+            spin_data = read_event_data(event_group,
+                                        filename.format(vorticityType, rapType))
 
             if ifile == 0:
                 pT_arr = spin_data[:, 0]
@@ -439,8 +472,8 @@ def analyze_Smu_pT(hf_, eventList_, outputFolder_):
     for eventName in eventList_:
         event_group = hf_.get(eventName)
         for ifile, filename in enumerate(filelist):
-            spin_data = nan_to_num(
-                event_group.get(filename.format(vorticityType, rapType)))
+            spin_data = read_event_data(event_group,
+                                        filename.format(vorticityType, rapType))
 
             if ifile == 0:
                 pT_arr = spin_data[:, 0]
@@ -532,13 +565,16 @@ def analyze_Smu_phi(hf_, eventList_, outputFolder_, vnArr_, vnRef1_, vnRef2_,
         psi_n = 0.
         if iorder_ > 0:
             Qn = vnArr_[ievent, iorder_ + 1]
-            psi_n = (arctan2(imag(Qn), real(Qn))
-                     + randrange(iorder_)*2.*pi)/iorder_
+            # one of the n equivalent Psi_n branches, chosen per event with a
+            # seed from the event name so that reruns give the same result
+            branch = Random(crc32("{}_{}".format(
+                eventName, iorder_).encode())).randrange(iorder_)
+            psi_n = (arctan2(imag(Qn), real(Qn)) + branch*2.*pi)/iorder_
 
         event_group = hf_.get(eventName)
         for ifile, filename in enumerate(filelist):
-            spin_data = nan_to_num(
-                event_group.get(filename.format(vorticityType, rapType)))
+            spin_data = read_event_data(event_group,
+                                        filename.format(vorticityType, rapType))
 
             if ifile == 0:
                 phi_arr = spin_data[:, 0]
@@ -792,8 +828,8 @@ def analyze_Smu_y(hf_, eventList_, outputFolder_):
     for eventName in eventList_:
         event_group = hf_.get(eventName)
         for ifile, filename in enumerate(filelist):
-            spin_data = nan_to_num(
-                event_group.get(filename.format(vorticityType, rapType)))
+            spin_data = read_event_data(event_group,
+                                        filename.format(vorticityType, rapType))
             if ifile == 0:
                 y_arr = spin_data[:, 0]
 
@@ -886,8 +922,8 @@ def analyze_spin_vn_pTdiff(hf_, eventList_, outputFolder_, vnArr_, vnRef1_,
     for ievent, eventName in enumerate(eventList_):
         event_group = hf_.get(eventName)
         for ifile, filename in enumerate(filelist):
-            spin_data = nan_to_num(
-                event_group.get(filename.format(vorticityType, rapType)))
+            spin_data = read_event_data(event_group,
+                                        filename.format(vorticityType, rapType))
 
             if ifile == 0:
                 pT_arr = (spin_data[:, 0].reshape(NPT, NPHI))[:, 0]
@@ -1058,8 +1094,8 @@ def analyze_Rspin_y(hf_, eventList_, outputFolder_: str, pTmin_: float,
     for eventName in eventList_:
         event_group = hf_.get(eventName)
         for ifile, filename in enumerate(filelist):
-            Rspin_data = nan_to_num(
-                event_group.get(filename.format(vorticityType, rapType)))
+            Rspin_data = read_event_data(
+                event_group, filename.format(vorticityType, rapType))
 
             if ifile == 0:
                 yarr = Rspin_data[:, 0].reshape(-1, 30)[:, 0]
@@ -1116,8 +1152,8 @@ def analyze_Rspin_pT(hf_, eventList_, outputFolder_: str, rapMin_: float,
     for eventName in eventList_:
         event_group = hf_.get(eventName)
         for ifile, filename in enumerate(filelist):
-            Rspin_data = nan_to_num(
-                event_group.get(filename.format(vorticityType, rapType)))
+            Rspin_data = read_event_data(
+                event_group, filename.format(vorticityType, rapType))
 
             if ifile == 0:
                 yarr = Rspin_data[:, 0].reshape(-1, 30)[:, 0]
@@ -1167,11 +1203,13 @@ for ifolder, event_name in enumerate(event_list):
     event_group = hf.get(event_name)
     eventStatus = check_an_event_is_good(event_group)
     if eventStatus:
-        temp_data = event_group.get(file_name)
-        temp_data = nan_to_num(temp_data)
+        temp_data = read_event_data(event_group, file_name)
         dNdyDict[event_name] = temp_data[0, 1]
 dNdyList = -sort(-array(list(dNdyDict.values())))
 print("Number of good events: {}".format(len(dNdyList)))
+if len(dNdyList) == 0:
+    print("Error: no event in {} passed the checks".format(data_name))
+    exit(1)
 
 for icen in range(len(centrality_cut_list) - 1):
     if centrality_cut_list[icen + 1] < centrality_cut_list[icen]:
@@ -1224,9 +1262,9 @@ for icen in range(len(centrality_cut_list) - 1):
     Qnref_alice = []
     for ifolder, event_name in enumerate(selected_events_list):
         event_group = hf.get(event_name)
-        temp_data = nan_to_num(event_group.get(vnFileName))
-        temp_data_ref1 = nan_to_num(event_group.get(vnRefFileName1))
-        temp_data_ref2 = nan_to_num(event_group.get(vnRefFileName2))
+        temp_data = read_event_data(event_group, vnFileName)
+        temp_data_ref1 = read_event_data(event_group, vnRefFileName1)
+        temp_data_ref2 = read_event_data(event_group, vnRefFileName2)
 
         dN_event = temp_data[:, 1]  # dN/(2pi dy pT dpT)
         pT_event = temp_data[:, 0]
@@ -1309,33 +1347,33 @@ for icen in range(len(centrality_cut_list) - 1):
 
     eta_array = []
     dN_array = []
-    vn_array = []
+    Qn_rap_array = []
     for ifolder, event_name in enumerate(selected_events_list):
         event_group = hf.get(event_name)
-        temp_data = event_group.get(rapFileName)
-        temp_data = nan_to_num(temp_data)
+        temp_data = read_event_data(event_group, rapFileName)
 
         eta_array.append(temp_data[:, 0])
         dN_array.append(temp_data[:, 1])
-        temp_vn_array = []
+        # flow vectors Q_n(eta) from vn and the particle counts in the
+        # last column; row 0 holds the counts
+        temp_Qn_array = [temp_data[:, -1]]
         for iorder in range(1, n_order):
             vn_real = temp_data[:, 2*iorder + 1]
             vn_imag = temp_data[:, 2*iorder + 2]
-            vn = vn_real + 1j*vn_imag
-            temp_vn_array.append(vn)
-        vn_array.append(temp_vn_array)
+            temp_Qn_array.append((vn_real + 1j*vn_imag)*temp_data[:, -1])
+        Qn_rap_array.append(temp_Qn_array)
 
     eta_array = array(eta_array)
     dN_array = array(dN_array)
-    vn_array = array(vn_array)
+    Qn_rap_array = array(Qn_rap_array)
 
     eta_point = mean(eta_array, 0)
     dNdeta = mean(dN_array, 0)
     dNdeta_err = std(dN_array, 0)/sqrt(nev)
-    vn_SP_eta, vn_SP_eta_err = calculate_vn_eta(eta_point, dN_array, vn_array,
-                                                -5.1, -2.8)
-    vn_SP_eta_mid, vn_SP_eta_mid_err = calculate_vn_eta(eta_point, dN_array,
-                                                        vn_array, -0.5, 0.5)
+    vn_SP_eta, vn_SP_eta_err = calculate_vn_eta(eta_point, Qn_rap_array, -5.1,
+                                                -2.8)
+    vn_SP_eta_mid, vn_SP_eta_mid_err = calculate_vn_eta(eta_point, Qn_rap_array,
+                                                        -0.5, 0.5)
 
     # analysis spin observables
     analyze_Smu(hf, selected_events_list, 0.5, 3.0, avg_folder_header, icen,

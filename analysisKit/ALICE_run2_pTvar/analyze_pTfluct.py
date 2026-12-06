@@ -85,7 +85,8 @@ def calculate_pTfluct(dataArr1, dataArr2, outputFileHeader: str,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  <pT>  sqrt(var<dpT>)/<pT>\n")
+        f.write("# cen  Nch  Nch_err  <pT>  <pT>_err  sqrt(var<dpT>)/<pT>  "
+                "sqrt(var<dpT>)/<pT>_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in pTfluctResults:
         f.write("  {:.5e}".format(ires))

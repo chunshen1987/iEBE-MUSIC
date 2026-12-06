@@ -54,7 +54,8 @@ def calculate_pid_dN(dN_data_array, outputFilename, cenLabel):
     else:
         f = open(outputFilename, 'w')
         written_files.add(outputFilename)
-        f.write("# cen  ch  pi+  pi-  K+  K-  p  pbar\n")
+        f.write("# cen  ch  ch_err  pi+  pi+_err  pi-  pi-_err  K+  K+_err  "
+                "K-  K-_err  p  p_err  pbar  pbar_err\n")
     f.write("{:.3f}".format(cenLabel))
     for i in range(len(dN_mean)):
         f.write("  {:.5e}  {:.5e}".format(dN_mean[i], dN_err[i]))
@@ -97,7 +98,8 @@ def calculate_pid_meanpT(pT_data_array, outputFilename, cenLabel):
     else:
         f = open(outputFilename, 'w')
         written_files.add(outputFilename)
-        f.write("# cen  ch  pi+  pi-  K+  K-  p  pbar\n")
+        f.write("# cen  ch  ch_err  pi+  pi+_err  pi-  pi-_err  K+  K+_err  "
+                "K-  K-_err  p  p_err  pbar  pbar_err\n")
     f.write("{:.3f}".format(cenLabel))
     for i in range(len(meanpT_mean)):
         f.write("  {:.5e}  {:.5e}".format(meanpT_mean[i], meanpT_err[i]))
@@ -190,7 +192,8 @@ def calculateSymmetricCumulant2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  SC(23)  NSC(23)  SC(24)  NSC(24)\n")
+        f.write("# cen  Nch  Nch_err  SC(23)  SC(23)_err  NSC(23)  "
+                "NSC(23)_err  SC(24)  SC(24)_err  NSC(24)  NSC(24)_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))
@@ -280,7 +283,8 @@ def calculateNonLinearResponseV2_2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  v2L  v_211  rho_211  chi211\n")
+        f.write("# cen  Nch  Nch_err  v2L  v2L_err  v_211  v_211_err  rho_211  "
+                "rho_211_err  chi211  chi211_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))
@@ -372,7 +376,8 @@ def calculateNonLinearResponseV3_2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  v3L  v_312  rho_312  chi312\n")
+        f.write("# cen  Nch  Nch_err  v3L  v3L_err  v_312  v_312_err  rho_312  "
+                "rho_312_err  chi312  chi312_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))
@@ -461,7 +466,8 @@ def calculateNonLinearResponseV4_2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  v4L  v_422  rho_422  chi422\n")
+        f.write("# cen  Nch  Nch_err  v4L  v4L_err  v_422  v_422_err  rho_422  "
+                "rho_422_err  chi422  chi422_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))
@@ -552,7 +558,8 @@ def calculateNonLinearResponseV5_2sub(vn_data_array1, vn_data_array2,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  v5L  v_523  rho_523  chi523\n")
+        f.write("# cen  Nch  Nch_err  v5L  v5L_err  v_523  v_523_err  rho_523  "
+                "rho_523_err  chi523  chi523_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))
@@ -692,7 +699,8 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     else:
         f = open(outputFileName_vn4, 'w')
         written_files.add(outputFileName_vn4)
-        f.write("# cen  Nch  vn{4}  vn{4}_err  Cn{4}  Cn{4}_err (n=2-3)\n")
+        f.write(
+            "# cen  Nch  Nch_err  vn{4}  vn{4}_err  Cn{4}  Cn{4}_err (n=2-3)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))
@@ -713,7 +721,9 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     else:
         f = open(outputFileName42, 'w')
         written_files.add(outputFileName42)
-        f.write("# cen  Nch  vn{4}/vn{2}  (vn{4}/vn{2})_err  Fn  Fn_err\n")
+        f.write(
+            "# cen  Nch  Nch_err  vn{4}/vn{2}  (vn{4}/vn{2})_err  Fn  Fn_err "
+            "(n = 2-3)\n")
         f.write("# Fn = sqrt((vn{2}^2 - vn{4}^2)/(vn{2}^2 + vn{4}^2))\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -728,7 +738,7 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     else:
         f = open(outputFileName64, 'w')
         written_files.add(outputFileName64)
-        f.write("# cen  Nch  vn{6}/vn{4}  (vn{6}/vn{4})_err  "
+        f.write("# cen  Nch  Nch_err  vn{6}/vn{4}  (vn{6}/vn{4})_err  "
                 + "gamma_1  gamma_1_err\n")
     f.write("{:.3f}  {:.5e}  {:.5e}  {:.5e}  {:.5e}  {:.5e}  {:.5e}\n".format(
         cenLabel, dN_mean, dN_err, r26_mean, r26_err, gamma1_mean, gamma1_err))
@@ -848,7 +858,8 @@ def calculate_vn4_2sub(vn_data_array1, vn_data_array2, outputFileName_vn4,
     else:
         f = open(outputFileName_vn4, 'w')
         written_files.add(outputFileName_vn4)
-        f.write("# cen  Nch  vn{4}  vn{4}_err  Cn{4}  Cn{4}_err (n=2-3)\n")
+        f.write(
+            "# cen  Nch  Nch_err  vn{4}  vn{4}_err  Cn{4}  Cn{4}_err (n=2-3)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
         f.write("  {:.5e}".format(ires))
@@ -870,7 +881,9 @@ def calculate_vn4_2sub(vn_data_array1, vn_data_array2, outputFileName_vn4,
     else:
         f = open(outputFileName42, 'w')
         written_files.add(outputFileName42)
-        f.write("# cen  Nch  vn{4}/vn{2}  (vn{4}/vn{2})_err  Fn  Fn_err\n")
+        f.write(
+            "# cen  Nch  Nch_err  vn{4}/vn{2}  (vn{4}/vn{2})_err  Fn  Fn_err "
+            "(n = 2-3)\n")
         f.write("# Fn = sqrt((vn{2}^2 - vn{4}^2)/(vn{2}^2 + vn{4}^2))\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for ires in results:
@@ -899,7 +912,7 @@ def calcualte_vn_2_no_rap_gap(vn_data_array, outputFileName, cenLabel):
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  vn{2}  vn{2}_err (n = 1-9)\n")
+        f.write("# cen  Nch  Nch_err  vn{2}  vn{2}_err (n = 1-9)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for i in range(len(vn_2)):
         f.write("  {:.5e}  {:.5e}".format(vn_2[i], vn_2_err[i]))
@@ -934,7 +947,7 @@ def calcualte_vn_2_with_gap(vn_data_array_sub1, vn_data_array_sub2,
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# cen  Nch  vn{2}  vn{2}_err (n = 1-9)\n")
+        f.write("# cen  Nch  Nch_err  vn{2}  vn{2}_err (n = 1-9)\n")
     f.write("{:.3f}  {:.5e}  {:.5e}".format(cenLabel, dN_mean, dN_err))
     for i in range(len(vn_2)):
         f.write("  {:.5e}  {:.5e}".format(vn_2[i], vn_2_err[i]))

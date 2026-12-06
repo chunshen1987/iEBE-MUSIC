@@ -16,7 +16,7 @@
      All the errors are only statistic errors
 """
 
-from sys import argv, exit
+from sys import argv, exit, stdin
 from os import path, mkdir
 from glob import glob
 from numpy import *
@@ -85,7 +85,9 @@ try:
     print("output folder: %s" % avg_folder_header)
     if path.isdir(avg_folder_header):
         print("folder %s already exists!" % avg_folder_header)
-        var = input("do you want to delete it? [y/N]")
+        var = ""
+        if stdin.isatty():
+            var = input("do you want to delete it? [y/N]")
         if 'y' in var.lower():
             shutil.rmtree(avg_folder_header)
             mkdir(avg_folder_header)
@@ -120,6 +122,19 @@ symmetric_cumulant_name_list = ['SC_32', 'SC_42']
 n_order = 10
 if FastFlag:
     particle_list = particle_list[0:7]
+
+
+def read_event_data(event_group, file_name):
+    """
+        returns the dataset file_name of an event with NaN replaced by 0;
+        a missing dataset stops the analysis with a message naming it
+    """
+    data = event_group.get(file_name)
+    if data is None:
+        print("Error: event {} has no dataset {}".format(
+            event_group.name, file_name))
+        exit(1)
+    return nan_to_num(data)
 
 
 def jackknife_mean_err(sample_array):
@@ -170,6 +185,12 @@ def calcualte_inte_vn(pT_low, pT_high, data):
     dN_interp = exp(interp(pT_inte_array, pT_event, log(dN_event + 1e-30)))
     N_event = data[:, -1]
     N_interp = exp(interp(pT_inte_array, pT_event, log(N_event + 1e-30)))
+    # the toolkit pT bins are 0.1 GeV wide; the counts N_event are per bin
+    pT_spacing = (pT_event[-1] - pT_event[0])/(len(pT_event) - 1)
+    if abs(pT_spacing - 0.1) > 0.02:
+        print("Error: the pT bins are {:.3f} GeV apart, ".format(pT_spacing)
+              + "but calcualte_inte_vn assumes 0.1 GeV bins")
+        exit(1)
     N = sum(N_interp)*dpT/0.1
     temp_vn_array = [
         N,
@@ -1499,7 +1520,7 @@ def calculate_rn_eta(eta_array, Qn_rap_array, outputFileName):
 
     f = open(outputFileName, 'w')
     f.write("#eta  rn(eta)  rn_err(eta)  rnn(eta)  rnn_err(eta)\n")
-    for ieta in range(len(eta_array) - 1):
+    for ieta in range(len(eta_array)):
         f.write("%.10e  " % eta_array[ieta])
         for iorder in range(0, n_order - 1):
             f.write("%.10e  %.10e  %.10e  %.10e  " %
@@ -1556,11 +1577,16 @@ for ifolder, event_name in enumerate(event_list):
         file_name = "particle_9999_vndata_eta_-3.9_-3.1.dat"
     event_group = hf.get(event_name)
     #if check_an_event_is_good(event_group):
-    temp_data = event_group.get(file_name)
-    temp_data = nan_to_num(temp_data)
+    if file_name not in event_group:
+        print("skip event {}: missing {}".format(event_name, file_name))
+        continue
+    temp_data = read_event_data(event_group, file_name)
     dNdyDict[event_name] = temp_data[0, 1]
 dNdyList = -sort(-array(list(dNdyDict.values())))
 print("Number of good events: {}".format(len(dNdyList)))
+if len(dNdyList) == 0:
+    print("Error: no event in {} passed the checks".format(data_name))
+    exit(1)
 
 for icen in range(len(centralityCutList) - 1):
     if centralityCutList[icen + 1] < centralityCutList[icen]:
@@ -1613,8 +1639,7 @@ for icen in range(len(centralityCutList) - 1):
         dN_dy = zeros(len(selected_events_list))
         for ifolder, event_name in enumerate(selected_events_list):
             event_group = hf.get(event_name)
-            temp_data = event_group.get(file_name)
-            temp_data = nan_to_num(temp_data)
+            temp_data = read_event_data(event_group, file_name)
             dN_dy[ifolder] = temp_data[0, 1]
         dN_dy_avg = mean(dN_dy)
         dN_dy_avg_err = std(dN_dy)/sqrt(nev)
@@ -1645,12 +1670,9 @@ for icen in range(len(centralityCutList) - 1):
 
         for ifolder, event_name in enumerate(selected_events_list):
             event_group = hf.get(event_name)
-            temp_data = event_group.get(file_name)
-            temp_data = nan_to_num(temp_data)
-            temp_data_ref1 = event_group.get(file_name_ref1)
-            temp_data_ref1 = nan_to_num(temp_data_ref1)
-            temp_data_ref2 = event_group.get(file_name_ref2)
-            temp_data_ref2 = nan_to_num(temp_data_ref2)
+            temp_data = read_event_data(event_group, file_name)
+            temp_data_ref1 = read_event_data(event_group, file_name_ref1)
+            temp_data_ref2 = read_event_data(event_group, file_name_ref2)
 
             dN_event = temp_data[:, 1]  # dN/(2pi dy pT dpT)
             pT_event = temp_data[:, 0]
@@ -1827,8 +1849,7 @@ for icen in range(len(centralityCutList) - 1):
         Qn_rap_array = []
         for ifolder, event_name in enumerate(selected_events_list):
             event_group = hf.get(event_name)
-            temp_data = event_group.get(file_name)
-            temp_data = nan_to_num(temp_data)
+            temp_data = read_event_data(event_group, file_name)
 
             eta_array.append(temp_data[:, 0])
             dN_array.append(temp_data[:, 1])
