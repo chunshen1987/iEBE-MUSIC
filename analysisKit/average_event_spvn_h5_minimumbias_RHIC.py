@@ -20,6 +20,7 @@ from sys import argv, exit
 from os import path, mkdir
 from glob import glob
 from numpy import *
+import builtins  # numpy's min and max shadow the builtins
 import h5py
 import shutil
 
@@ -514,25 +515,45 @@ def calcualte_vn_2(vn_data_array):
     return (nan_to_num(vn_2), nan_to_num(vn_2_err))
 
 
-def calcualte_vn_2_with_gap(vn_data_array_sub1, vn_data_array_sub2):
+def calcualte_vn_SP_with_gap(vn_data_array_poi, vn_data_array_sub1,
+                             vn_data_array_sub2):
     """
-        this function computes vn{2} and its stat. err.
-        using two subevents with a eta gap
+        this function computes the pT-integrated v_n{SP} of the particles of
+        interest (POI) with two reference subevents A and B on opposite sides
+        that do not overlap with the POI:
+            v_n{SP} = (Re<Q_n^POI Q_n^A*> + Re<Q_n^POI Q_n^B*>)
+                      /(<N^POI N^A> + <N^POI N^B>)
+                      /sqrt(Re<Q_n^A Q_n^B*>/<N^A N^B>)
+        the inputs are lists of [N, V_1, V_2, ...] for every event.
+        The statistical errors are estimated with the jackknife method.
     """
-    vn_data_array_sub1 = array(vn_data_array_sub1)
-    vn_data_array_sub2 = array(vn_data_array_sub2)
-    nev = len(vn_data_array_sub1[:, 0])
-    dN1 = real(vn_data_array_sub1[:, 0])
-    dN1 = dN1.reshape(len(dN1), 1)
-    dN2 = real(vn_data_array_sub2[:, 0])
-    dN2 = dN2.reshape(len(dN2), 1)
-    Qn_array1 = dN1*vn_data_array_sub1[:, 1:]
-    Qn_array2 = dN2*vn_data_array_sub2[:, 1:]
+    vn_poi = array(vn_data_array_poi)
+    vn_A = array(vn_data_array_sub1)
+    vn_B = array(vn_data_array_sub2)
+    nev = len(vn_poi[:, 0])
+    N_poi = real(vn_poi[:, 0]).reshape(nev, 1)
+    N_A = real(vn_A[:, 0]).reshape(nev, 1)
+    N_B = real(vn_B[:, 0]).reshape(nev, 1)
+    Q_poi = N_poi*vn_poi[:, 1:]
+    Q_A = N_A*vn_A[:, 1:]
+    Q_B = N_B*vn_B[:, 1:]
 
-    corr = (Qn_array1*conj(Qn_array2))/(dN1*dN2)
-    vn_2 = sqrt(real(mean(corr, 0))) + 1e-30
-    vn_2_err = std(real(corr), 0)/sqrt(nev)/2./vn_2
-    return (nan_to_num(vn_2), nan_to_num(vn_2_err))
+    num = real(Q_poi*conj(Q_A)) + real(Q_poi*conj(Q_B))
+    num_weight = N_poi*N_A + N_poi*N_B
+    ref = real(Q_A*conj(Q_B))
+    ref_weight = N_A*N_B
+
+    vn_SP_arr = zeros(Q_poi.shape)
+    for iev in range(nev):
+        array_idx = [True]*nev
+        array_idx[iev] = False
+        array_idx = array(array_idx)
+        Cn_ref = mean(ref[array_idx], 0)/mean(ref_weight[array_idx], 0)
+        vn_SP_arr[iev, :] = (mean(num[array_idx], 0)
+                             /mean(num_weight[array_idx], 0)/sqrt(Cn_ref))
+    vn_SP = mean(vn_SP_arr, 0)
+    vn_SP_err = sqrt((nev - 1.)/nev*sum((vn_SP_arr - vn_SP)**2., 0))
+    return (nan_to_num(vn_SP), nan_to_num(vn_SP_err))
 
 
 def get_vn_diff_2PC_from_single_event(data):
@@ -1530,7 +1551,7 @@ for icen in range(len(centralityCutList) - 1):
 
     selected_events_list = []
     dN_dy_cut_high = dNdyList[int(len(dNdyList)*centralityCutList[icen]/100.)]
-    dN_dy_cut_low = dNdyList[min(
+    dN_dy_cut_low = dNdyList[builtins.min(
         len(dNdyList) - 1, int(len(dNdyList)*centralityCutList[icen + 1]/100.))]
     if len(dNcutList) == len(centralityCutList):
         dN_dy_cut_high = dNcutList[icen]
@@ -1651,8 +1672,8 @@ for icen in range(len(centralityCutList) - 1):
                          /sum(pT_interp*(dN_interp + dN_interp_err)))
         mean_pT_lower = (sum(pT_interp**2.*(dN_interp - dN_interp_err))
                          /sum(pT_interp*(dN_interp - dN_interp_err)))
-        mean_pT_err = max(abs(mean_pT_upper - mean_pT),
-                          abs(mean_pT - mean_pT_lower))
+        mean_pT_err = builtins.max(abs(mean_pT_upper - mean_pT),
+                                   abs(mean_pT - mean_pT_lower))
         pT_interp = linspace(0.15, 2.95, 30)
         dN_interp = exp(interp(pT_interp, pT_spectra, log(dN_spectra + 1e-30)))
         dN_interp_err = interp(pT_interp, pT_spectra, dN_spectra_err)
@@ -1661,8 +1682,8 @@ for icen in range(len(centralityCutList) - 1):
                            /sum(pT_interp*(dN_interp + dN_interp_err)))
         mean_pT_1_lower = (sum(pT_interp**2.*(dN_interp - dN_interp_err))
                            /sum(pT_interp*(dN_interp - dN_interp_err)))
-        mean_pT_1_err = max(abs(mean_pT_1_upper - mean_pT_1),
-                            abs(mean_pT_1 - mean_pT_1_lower))
+        mean_pT_1_err = builtins.max(abs(mean_pT_1_upper - mean_pT_1),
+                                     abs(mean_pT_1 - mean_pT_1_lower))
 
         # loop over all kinematic cuts
         vn_2_list = []
@@ -1672,9 +1693,11 @@ for icen in range(len(centralityCutList) - 1):
             vn_2, vn_2_err = calcualte_vn_2(vn_array_list[iExp])
             vn_2_list.append(list(zip(vn_2, vn_2_err)))
 
-            # calculate vn{2} with |\Delta \eta| > 1
-            vn_2_gap, vn_2_gap_err = calcualte_vn_2_with_gap(
-                vn_array_sub1_list[iExp], vn_array_sub2_list[iExp])
+            # calculate the POI vn{SP} with the charged hadron reference
+            # subevents, which do not overlap with the POI
+            vn_2_gap, vn_2_gap_err = calcualte_vn_SP_with_gap(
+                vn_array_list[iExp], vn_array_sub1_list[iExp],
+                vn_array_sub2_list[iExp])
             vn_2_gap_list.append(list(zip(vn_2_gap, vn_2_gap_err)))
 
             # calcualte and output vn{SP}(pT)
@@ -1836,7 +1859,7 @@ for icen in range(len(centralityCutList) - 1):
         f.write("<pT(>0.15)>= %.5e +/- %.5e\n" % (mean_pT_1, mean_pT_1_err))
         for iExp, expKey in enumerate(kinematicCutsDict.keys()):
             for iorder in range(len(vn_2_list[iExp])):
-                f.write("v_%d{2}(%s)= %.5e +/- %.5e\n" %
+                f.write("v_%d{SP}(%s)= %.5e +/- %.5e\n" %
                         (iorder + 1, expKey, vn_2_gap_list[iExp][iorder][0],
                          vn_2_gap_list[iExp][iorder][1]))
         f.close()

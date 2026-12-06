@@ -408,6 +408,59 @@ Check:
 - All edited files pass YAPF with no diff and `pyflakes` with no new
   warnings.
 
+### Identified-particle gapped vn and min/max crash (A.6, 2026-12-06)
+
+The author notes that `average_event_spvn_h5_minimumbias_{LHC,RHIC}.py`
+are outdated scripts. A.6 was fixed anyway.
+
+Changes:
+
+- **Gapped vn.** The new `calcualte_vn_SP_with_gap` computes the
+  pT-integrated scalar-product vn of the particles of interest (POI) at
+  mid-rapidity, with the two charged-hadron reference windows A and B:
+
+      v_n{SP} = (Re<Q^POI Q^A*> + Re<Q^POI Q^B*>) / (<N^POI N^A> + <N^POI N^B>)
+                / sqrt(Re<Q^A Q^B*> / <N^A N^B>)
+
+  Errors use the jackknife. It replaces `calcualte_vn_2_with_gap`, which
+  correlated A with B only. Each species' `*_with_rapidity_gap.dat` now
+  holds that species' own vn, labeled `v_n{SP}(<cut>)` instead of
+  `v_n{2}`. This includes `charged_hadron`, which before held the
+  forward–backward correlation of the two reference windows.
+  - At the LHC, A and B are 2.8 < |eta| < 5.1, at least 2.3 units from
+    the POI.
+  - At RHIC they are 0.5 < |eta| < 1. They touch the POI window
+    |eta| < 0.5, so there is no rapidity gap, only no overlap, which
+    still removes self-correlations.
+  - Results in these files are not comparable with earlier output.
+- **Crash fix.** These scripts use `from numpy import *`, so `min` and
+  `max` are NumPy's.
+  - `min(len(dNdyList) - 1, int(...))`, the centrality cut, read the second
+    argument as an axis. It raised `AxisError` in the first centrality bin
+    with a nonzero cut index. This affected all three `average_event_*`
+    scripts.
+  - The ⟨pT⟩ error `max(a, b)` in the LHC and RHIC scripts had the same
+    problem.
+  - These calls now use `builtins.min` and `builtins.max`.
+  - The lines date from 2024 (`d68e557`). Reproduced with NumPy on Python
+    3.14.
+
+Checks:
+
+- **Fixture.** A 330-event HDF5 fixture shares one event plane per event.
+  Identified species have vn(pT) = 0.02·pT·ε, and charged hadrons have
+  0.03·pT·ε in every window, with v3 = v2/2. The LHC and RHIC scripts
+  (with the `_weakFD` inputs RHIC reads by default) both exit 0.
+- **Expected ratios.** In 10–20 %, identified/charged v2{SP} = 0.66667
+  (pion, LHC ALICE cut: 0.030157/0.045236; proton, RHIC PHENIX cut:
+  0.026756/0.040134). v3/v2 = 0.50000. Before the fix, every species
+  would carry the charged-hadron value.
+- **Function alone.** On 20,000 events with Rayleigh ε and independent
+  multiplicity noise in each window (N = 300, 500, 500), it gives
+  v2{SP} = 0.05672 ± 0.00037, against 0.04·sqrt(<ε²>) = 0.05652.
+- YAPF shows no diff for the three scripts. `py_compile` reports only the
+  existing docstring escape warnings.
+
 ## Remaining suggestions (not applied)
 
 - The averaging scripts should report clearly when no event passes
@@ -416,7 +469,6 @@ Check:
   centrality bin. That is safe on reruns, but with more than one bin only
   the last one is kept.
 - Not changed:
-  - The identified-particle gap vn{2} labeling (A.6).
   - The `calculate_vn_eta` reference normalization (A.7).
   - The smaller items in A.9.
 - `analyze_vnpT_3sub.py` writes `poiSpVn[:, 0, :]`, which is dN/deta/dpT

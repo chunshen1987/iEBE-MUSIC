@@ -10,6 +10,7 @@ from sys import argv, exit
 from os import path, mkdir
 from glob import glob
 from numpy import *
+import builtins  # numpy's min and max shadow the builtins
 import h5py
 import shutil
 from random import randrange
@@ -1184,7 +1185,7 @@ for icen in range(len(centrality_cut_list) - 1):
     selected_events_list = []
     dN_dy_cut_high = (dNdyList[int(
         len(dNdyList)*centrality_cut_list[icen]/100.)])
-    dN_dy_cut_low = dNdyList[min(
+    dN_dy_cut_low = dNdyList[builtins.min(
         len(dNdyList) - 1,
         int(len(dNdyList)*centrality_cut_list[icen + 1]/100.))]
     if len(dNcutList) == len(centrality_cut_list):
