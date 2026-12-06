@@ -461,6 +461,57 @@ Checks:
 - YAPF shows no diff for the three scripts. `py_compile` reports only the
   existing docstring escape warnings.
 
+### vn(eta) reference normalization (A.7, 2026-12-06)
+
+`calculate_vn_eta` in `average_event_spvn_h5_minimumbias_{LHC,RHIC}.py`
+(identical in both) computed
+<Re Q(η)Q_ref*> / (<N(η)> sqrt(<|Q_ref|²>)). Two self-correlation terms
+stayed in: N_ref in |Q_ref|², and N(η) in the numerator for η bins inside
+the reference window.
+
+From the toolkit source (`output_rapidity_density` and
+`calculate_rapidity_distribution` in `single_particleSpectra.cpp`), the
+last column of `particle_*_dNdeta_pT_0.2_3.dat` adds 1 per particle,
+summed over the hadronic oversamples. So the reconstructed
+Q_n(η) = Σ_j e^{inφ_j} and N(η) are exact counts, and both terms can be
+removed exactly. The function now computes
+
+    v_n(η) = <Re Q_n(η)Q_ref*  − N(η)δ_ref(η)> / <N(η)N_ref − N(η)δ_ref(η)>
+             / sqrt(<|Q_ref|² − N_ref> / <N_ref(N_ref − 1)>)
+
+δ_ref(η) = 1 for bins inside the reference window. The pair weighting
+matches the gapped v_n{SP} above. Jackknife errors now come from
+leave-one-out sums instead of a loop. Pairs from different oversamples of
+the same hydro event stay in: they are flow correlations, not
+self-correlations. The callers, output files, and columns are unchanged,
+but the values change.
+
+Checks:
+
+- **Sampled particles.** 6000 events, Poisson N = 6 per 0.1-wide η bin,
+  angles drawn from 1 + 2v cos 2(φ − Ψ) with v(η) = 0.06·ε·e^{−η²/20} and
+  Rayleigh ε. The truth is v(η)/ε·sqrt(<ε²>). Over the 61 bins with
+  |η| < 3:
+
+  | Reference window | new χ²/ndf | new <v2>/truth | old χ²/ndf | old <v2>/truth | v3 (truth 0), new / old |
+  |---|---|---|---|---|---|
+  | −0.5 < η < 0.5 | 1.13 | 1.005 | 134.6 | 0.744 | 0.0000 / +0.0202 |
+  | −1 < η < 1 | 0.93 | 0.993 | 66.9 | 0.955 | −0.0059 / +0.0290 |
+  | −5.1 < η < −2.8 | 0.68 | 0.968 | 137.1 | 0.440 | 0.0000 / +0.0025 |
+
+  The old function is too high inside the reference window, for example
+  0.176 against 0.070 at η = 0 with the |η| < 0.5 reference, and too low
+  outside it. Neighboring bins share the reference, so their errors are
+  correlated, and χ²/ndf is only a rough measure.
+- **End to end.** The LHC and RHIC scripts run to completion on the
+  330-event fixture. YAPF shows no diff.
+
+The bias shrinks as the multiplicity per event grows, so results with
+heavy oversampling change less than this test does.
+`average_event_spin_h5_minimumbias.py` has its own `calculate_vn_eta`. It
+works from per-bin vn and dN/dη without counts, so it cannot remove the
+self-correlations the same way. It is not changed.
+
 ## Remaining suggestions (not applied)
 
 - The averaging scripts should report clearly when no event passes
@@ -469,7 +520,7 @@ Checks:
   centrality bin. That is safe on reruns, but with more than one bin only
   the last one is kept.
 - Not changed:
-  - The `calculate_vn_eta` reference normalization (A.7).
+  - The self-correlation terms in the spin script's `calculate_vn_eta`.
   - The smaller items in A.9.
 - `analyze_vnpT_3sub.py` writes `poiSpVn[:, 0, :]`, which is dN/deta/dpT
   from the producer, under the header `dN/(pTdpT)`. The vn(pT) values do

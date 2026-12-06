@@ -1373,24 +1373,43 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
 
 def calculate_vn_eta(eta_array, Qn_rap_array, eta_min, eta_max):
     """
-        This function computes vn(eta).
+        This function computes vn(eta) with the scalar-product method.
         eta_min and eta_max specify the rapidity range of reference flow vector
+
+        Qn_rap_array[:, 0, :] holds the particle counts N(eta) summed over the
+        hadronic oversamples, and Qn_rap_array[:, n, :] the flow vectors
+        Q_n(eta) = sum_j exp(i n phi_j), so the self-correlations are removed
+        exactly:
+            vn(eta) = <Re{Q_n(eta) Q_n,ref^*} - N(eta) delta_ref(eta)>
+                      /<N(eta) N_ref - N(eta) delta_ref(eta)>
+                      /sqrt(<|Q_n,ref|^2 - N_ref>/<N_ref (N_ref - 1)>)
+        where delta_ref(eta) = 1 for the eta bins inside the reference window.
+        The statistical errors are estimated with the jackknife method.
     """
     nev, nvn, neta = Qn_rap_array[:, 1:, :].shape
-    dN_array = Qn_rap_array[:, 0, :].reshape((nev, 1, neta))
+    N_eta = real(Qn_rap_array[:, 0, :])
+    Qn_eta = Qn_rap_array[:, 1:, :]
     idx = (eta_array > eta_min) & (eta_array < eta_max)
-    Qn_ref = sum(Qn_rap_array[:, 1:, idx], axis=2)
-    Qn_ref = Qn_ref.reshape((nev, nvn, 1))
-    vn_SP_ev = real(Qn_rap_array[:, 1:, :]*conj(Qn_ref))
-    vn_SP_array = zeros([nev, nvn, neta])
-    for iev in range(nev):
-        array_idx = [True]*nev
-        array_idx[iev] = False
-        array_idx = array(array_idx)
-        vn_den = mean((absolute(Qn_ref[array_idx, :, :]))**2., axis=0)
-        vn_SP = (mean(vn_SP_ev[array_idx, :, :], axis=0)/(
-            (sqrt(vn_den) + 1e-16)*mean(dN_array[array_idx, :, :], axis=0)))
-        vn_SP_array[iev, :, :] = vn_SP
+    N_ref = sum(N_eta[:, idx], axis=1)
+    Qn_ref = sum(Qn_eta[:, :, idx], axis=2)
+    N_self = N_eta*idx.reshape((1, neta))
+
+    num = (real(Qn_eta*conj(Qn_ref.reshape((nev, nvn, 1)))) - N_self.reshape(
+        (nev, 1, neta)))
+    num_weight = N_eta*N_ref.reshape((nev, 1)) - N_self
+    ref = absolute(Qn_ref)**2. - N_ref.reshape((nev, 1))
+    ref_weight = N_ref*(N_ref - 1.)
+
+    # jackknife samples from the sums without one event
+    num_jk = sum(num, axis=0) - num
+    num_weight_jk = sum(num_weight, axis=0) - num_weight
+    ref_jk = sum(ref, axis=0) - ref
+    ref_weight_jk = sum(ref_weight) - ref_weight
+    with errstate(divide='ignore', invalid='ignore'):
+        Cn_ref = ref_jk/ref_weight_jk.reshape((nev, 1))
+        vn_SP_array = (num_jk/num_weight_jk.reshape(
+            (nev, 1, neta))/sqrt(Cn_ref).reshape((nev, nvn, 1)))
+    vn_SP_array = nan_to_num(vn_SP_array, posinf=0., neginf=0.)
     vn_SP_mean = mean(vn_SP_array, axis=0)
     vn_SP_err = sqrt((nev - 1.)/nev*sum((vn_SP_array - vn_SP_mean)**2., axis=0))
     return ([vn_SP_mean, vn_SP_err])
