@@ -121,7 +121,7 @@ if FastFlag:
     particle_list = particle_list[0:7]
 
 
-def check_an_event_is_good(h5_event) -> Bool:
+def check_an_event_is_good(h5_event) -> bool:
     """This function checks the given event contains all required files"""
     required_files_list = [
         'particle_9999_vndata_eta_-0.5_0.5.dat',
@@ -525,7 +525,7 @@ def calcualte_vn_2_with_gap(vn_data_array_sub1, vn_data_array_sub2):
     dN1 = real(vn_data_array_sub1[:, 0])
     dN1 = dN1.reshape(len(dN1), 1)
     dN2 = real(vn_data_array_sub2[:, 0])
-    dN2 = dN1.reshape(len(dN2), 1)
+    dN2 = dN2.reshape(len(dN2), 1)
     Qn_array1 = dN1*vn_data_array_sub1[:, 1:]
     Qn_array2 = dN2*vn_data_array_sub2[:, 1:]
 

@@ -124,16 +124,20 @@ def calculate_vnpT_3sub(pTArr, poiSpVn, etaArr, QnRefArr, etaRef1, etaRef2,
     dNpT = np.real(poiSpVn[:, 0, :]*pTArr.reshape((1, npT))) + 1e-16
     QnpT = dNpT*poiSpVn[:, nOrder + 1, :]
 
+    # the resolution terms use the real parts, cos(n(Psi_a - Psi_b))
     if method == 0:
         vnpTNum = np.real(QnpT*np.conj(QnRef1))
-        resPsi1 = QnRef1*np.conj(QnRef2)
-        resPsi2 = QnRef1*np.conj(QnRef3)
-        resPsi3 = QnRef2*np.conj(QnRef3)
+        resPsi1 = np.real(QnRef1*np.conj(QnRef2))
+        resPsi2 = np.real(QnRef1*np.conj(QnRef3))
+        resPsi3 = np.real(QnRef2*np.conj(QnRef3))
     else:
         vnpTNum = np.real(QnpT*np.conj(QnRef1)/np.abs(QnRef1))
-        resPsi1 = QnRef1*np.conj(QnRef2)/(np.abs(QnRef1)*np.abs(QnRef2))
-        resPsi2 = QnRef1*np.conj(QnRef3)/(np.abs(QnRef1)*np.abs(QnRef3))
-        resPsi3 = QnRef2*np.conj(QnRef3)/(np.abs(QnRef2)*np.abs(QnRef3))
+        resPsi1 = np.real(QnRef1*np.conj(QnRef2)/
+                          (np.abs(QnRef1)*np.abs(QnRef2)))
+        resPsi2 = np.real(QnRef1*np.conj(QnRef3)/
+                          (np.abs(QnRef1)*np.abs(QnRef3)))
+        resPsi3 = np.real(QnRef2*np.conj(QnRef3)/
+                          (np.abs(QnRef2)*np.abs(QnRef3)))
 
     vnpT_arr = np.zeros([nev, npT])
     for iev in range(nev):

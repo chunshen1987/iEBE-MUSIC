@@ -52,6 +52,18 @@ kinematicCutsDict_STAR = {
         "etamin": 0,
         "etamax": 0.5
     },
+    "STAR_eta_-1p5_-0p5_pT_0p2_2": {
+        "pTmin": 0.2,
+        "pTmax": 2,
+        "etamin": -1.5,
+        "etamax": -0.5
+    },
+    "STAR_eta_0p5_1p5_pT_0p2_2": {
+        "pTmin": 0.2,
+        "pTmax": 2,
+        "etamin": 0.5,
+        "etamax": 1.5
+    },
 }
 
 kinematicCutsDict_ALICE = {
@@ -108,6 +120,18 @@ kinematicCutsDict_ALICE = {
         "pTmax": 3,
         "etamin": -0.4,
         "etamax": 0.4
+    },
+    "ALICE_eta_-0p8_-0p4_pT_0p2_3": {
+        "pTmin": 0.2,
+        "pTmax": 3,
+        "etamin": -0.8,
+        "etamax": -0.4
+    },
+    "ALICE_eta_0p4_0p8_pT_0p2_3": {
+        "pTmin": 0.2,
+        "pTmax": 3,
+        "etamin": 0.4,
+        "etamax": 0.8
     },
     "ALICE_eta_-0p8_-0p5_pT_0p2_4": {
         "pTmin": 0.2,
@@ -438,6 +462,7 @@ def calcualte_inte_VnpT_pTeta(etaMin: float, etaMax: float, data: np.ndarray,
     meanpT = np.sum(pT_event*weights*dN_event, axis=0)/N
     totalN = N*Nevents
 
+    # the edge offsets above widen the summed weights and etaD alike
     etaD = etaMax - etaMin
     temp_vn_array = [N/etaD/dpT, meanpT]  # dN/deta/dpT, <pT>(pT)
     for iorder in range(1, vnOrder + 1):
@@ -527,7 +552,8 @@ for ievent, event_i in enumerate(eventList):
     vnInte_filename = f'particle_9999_vndata_eta_-0.5_0.5{weakString}.dat'
     vnInte_data = np.nan_to_num(eventGroup.get(vnInte_filename))
     N_hadronic_events = vnInte_data[-1, 2]
-    if ievent == 0:
+    if "etaArr" not in outdata["global"]:
+        # set the grids from the first good event
         vneta_filename = f"particle_99999_dNdeta_pT_0_4{weakString}.dat"
         vneta_data = np.nan_to_num(eventGroup.get(vneta_filename))
         nEta = len(vneta_data[:, 0])
@@ -590,6 +616,14 @@ for ievent, event_i in enumerate(eventList):
                                                outdata['global']["pTArr"],
                                                N_hadronic_events, 4)
         outdata[event_i]["chVnpT_eta_-0p8_-0p6"] = np.array(Vn_vector2)
+        if expFlag == "STAR":
+            # vn(pT) of charged hadrons in |eta| < 0.5 for the STAR
+            # 3-subevent analysis (analyze_vnpT_3sub.py)
+            Vn_vector = calcualte_inte_VnpT_pTeta(-0.5, 0.5, vn_data,
+                                                  outdata['global']["etaArr"],
+                                                  outdata['global']["pTArr"],
+                                                  N_hadronic_events, 4)
+            outdata[event_i]["chVnpT_eta_-0p5_0p5"] = np.array(Vn_vector)
 
         # vn array for flow decorrelation r_n(pTa, pTb)
         pTarray = ALICE_rnpT_kinematicCutsDict['pTarray']
@@ -604,7 +638,7 @@ for ievent, event_i in enumerate(eventList):
                                                 outdata["global"]['pTArr'],
                                                 N_hadronic_events, 4)
             vnpTTrig.append(Vn_vector)
-            vn_vector = calcualte_inte_Vn_pTeta(pTarray[ipT], pTarray[ipT + 1],
+            Vn_vector = calcualte_inte_Vn_pTeta(pTarray[ipT], pTarray[ipT + 1],
                                                 etaAsso[0], etaAsso[1], vn_data,
                                                 outdata["global"]['etaArr'],
                                                 outdata["global"]['pTArr'],
@@ -684,6 +718,14 @@ for ievent, event_i in enumerate(eventList):
                                                    outdata['global']["pTArr"],
                                                    N_hadronic_events, 0)
             outdata[event_i]["chVneta_pT_0p2_2"] = np.array(Vn_vector)
+            # vn(eta) of charged hadrons, no pT cut, as the STAR EPD
+            # reference flow vector (analyze_vnpT_3sub.py); vn_data holds
+            # particle_9999_pTeta_distribution
+            Vn_vector = calcualte_inte_Vneta_pTeta(0., 4.0, vn_data,
+                                                   outdata['global']["etaArr"],
+                                                   outdata['global']["pTArr"],
+                                                   N_hadronic_events, 0)
+            outdata[event_i]["allParticles_Vneta"] = np.array(Vn_vector)
         elif expFlag == "ALICE":
             # for vn(eta)
             Vn_vector = calcualte_inte_Vneta_pTeta(0.2, 3.0, vn_data,

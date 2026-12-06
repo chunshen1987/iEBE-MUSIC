@@ -71,11 +71,11 @@ def calculate_rhon(dataArr1, dataArr2, dataArr3, outputFileHeader: str,
     Q4_N2 = np.real(Q4_2*np.conj(Q4_3))
 
     N4_weight = dN2*(dN2 - 1)*dN3*(dN3 - 1)
-    Q2_N4 = (np.real(Q2_2*np.conj(Q2_3))**2 - np.real(Q4_2*np.conj(Q2_3*Q2_3))
+    Q2_N4 = (np.real((Q2_2*np.conj(Q2_3))**2) - np.real(Q4_2*np.conj(Q2_3*Q2_3))
              - np.real(Q4_3*np.conj(Q2_2*Q2_2)) + np.real(Q4_2*np.conj(Q4_3)))
-    Q3_N4 = (np.real(Q3_2*np.conj(Q3_3))**2 - np.real(Q6_2*np.conj(Q3_3*Q3_3))
+    Q3_N4 = (np.real((Q3_2*np.conj(Q3_3))**2) - np.real(Q6_2*np.conj(Q3_3*Q3_3))
              - np.real(Q6_3*np.conj(Q3_2*Q3_2)) + np.real(Q6_2*np.conj(Q6_3)))
-    Q4_N4 = (np.real(Q4_2*np.conj(Q4_3))**2 - np.real(Q8_2*np.conj(Q4_3*Q4_3))
+    Q4_N4 = (np.real((Q4_2*np.conj(Q4_3))**2) - np.real(Q8_2*np.conj(Q4_3*Q4_3))
              - np.real(Q8_3*np.conj(Q4_2*Q4_2)) + np.real(Q8_2*np.conj(Q8_3)))
 
     # calcualte observables with Jackknife resampling method
@@ -228,9 +228,9 @@ for icen in range(len(centralityCutList) - 1):
     QnArr2 = []
     QnArr3 = []
     for event_name in selected_events_list:
-        QnArr1.append(data[event_name]['ALICE_eta_-0p4_0p4'])
-        QnArr2.append(data[event_name]['ALICE_eta_-0p8_-0p4'])
-        QnArr3.append(data[event_name]['ALICE_eta_0p4_0p8'])
+        QnArr1.append(data[event_name]['ALICE_eta_-0p4_0p4_pT_0p2_3'])
+        QnArr2.append(data[event_name]['ALICE_eta_-0p8_-0p4_pT_0p2_3'])
+        QnArr3.append(data[event_name]['ALICE_eta_0p4_0p8_pT_0p2_3'])
     QnArr1 = np.array(QnArr1)
     QnArr2 = np.array(QnArr2)
     QnArr3 = np.array(QnArr3)

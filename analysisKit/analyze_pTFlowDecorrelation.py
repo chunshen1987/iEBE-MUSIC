@@ -32,35 +32,39 @@ def calculate_rnpT(pTArr, dataTrig, dataAsso, nOrder: int,
                    outputFileName: str) -> None:
     """
         this function calculates the flow pT decorrelation
-        r_n(pTa, pTb) = <Qn(pTa)Qn(pTb)^*>/sqrt(<|Qn(pTa)|^2><|Qn(pTb|^2>)
+        r_n(pTa, pTb) = V_n(pTa, pTb)/sqrt(V_n(pTa, pTa) V_n(pTb, pTb))
+        V_n(pTa, pTb) = Re<Qn^trig(pTa) Qn^asso(pTb)^*>/<N^trig(pTa) N^asso(pTb)>
+        The trigger and associate particles come from eta windows separated
+        by a gap, so the correlators have no self-correlations.
 
         dataTrig.shape = (nev, npTbins, len(vnVectors))
         vnVectors = [Nch, <pT>, Vn, ET, totalN]
     """
     nev, npTbins, nQn = dataTrig.shape
-    QnTrigArr = dataTrig[:, :, nOrder + 1]*dataTrig[:, :, -1]
-    QnAssoArr = dataAsso[:, :, nOrder + 1]*dataAsso[:, :, -1]
+    NTrigArr = np.real(dataTrig[:, :, -1])
+    NAssoArr = np.real(dataAsso[:, :, -1])
+    QnTrigArr = dataTrig[:, :, nOrder + 1]*NTrigArr
+    QnAssoArr = dataAsso[:, :, nOrder + 1]*NAssoArr
+
+    # pair correlators for every (pTa, pTb) and event: [nev, npTa, npTb]
+    VnPairs = np.real(QnTrigArr[:, :, None]*np.conj(QnAssoArr[:, None, :]))
+    NPairs = NTrigArr[:, :, None]*NAssoArr[:, None, :]
 
     # calcualte observables with Jackknife resampling method
-    rnpT_array = np.zeros([nev, int(npTbins*(npTbins - 1)/2)])
+    rnpT_array = np.zeros([nev, int(npTbins*(npTbins + 1)/2)])
     for iev in range(nev):
         array_idx = [True]*nev
         array_idx[iev] = False
         array_idx = np.array(array_idx)
 
+        VnDelta = (np.mean(VnPairs[array_idx], axis=0)
+                   /np.mean(NPairs[array_idx], axis=0))
         pTidx = 0
-        for ipT in range(npTbins - 1):
+        for ipT in range(npTbins):
             for jpT in range(0, ipT + 1):
-                if jpT == ipT:
-                    rnpT_array[iev, pTidx] = 1.
-                else:
-                    rnpT_array[iev, pTidx] = (np.real(
-                        np.mean(QnTrigArr[array_idx, ipT]
-                                *np.conj(QnAssoArr[array_idx, jpT]),
-                                axis=0)
-                    )/np.sqrt(
-                        np.mean(np.abs(QnTrigArr[array_idx, ipT])**2, axis=0)
-                        *np.mean(np.abs(QnAssoArr[array_idx, jpT])**2, axis=0)))
+                rnpT_array[iev, pTidx] = (
+                    VnDelta[ipT, jpT]
+                    /np.sqrt(VnDelta[ipT, ipT]*VnDelta[jpT, jpT]))
                 pTidx += 1
 
     rnMean, rnErr = computeJKMeanandErr(rnpT_array)
@@ -71,7 +75,7 @@ def calculate_rnpT(pTArr, dataTrig, dataAsso, nOrder: int,
         f = open(outputFileName, 'w')
         f.write("# pT^trig (GeV)  pT^asso (GeV)  r_n  r_n_err\n")
     pTidx = 0
-    for ipT in range(npTbins - 1):
+    for ipT in range(npTbins):
         pTtrigMid = (pTArr[ipT] + pTArr[ipT + 1])/2.
         for jpT in range(0, ipT + 1):
             pTassoMid = (pTArr[jpT] + pTArr[jpT + 1])/2.

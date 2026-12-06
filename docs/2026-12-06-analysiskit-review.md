@@ -1,0 +1,393 @@
+# analysisKit Python review
+
+## Scope
+
+All 41 Python scripts under `analysisKit/` (about 14,900 lines), at
+repository commit `fc53231`. The same day, the producer bugs and the formula
+bugs A.1–A.5 were fixed and validated; see
+[Fixes applied](#fixes-applied-2026-12-06). The scripts are standalone. No generated job
+calls them; `expDataDistill/genExpData_LHC.py` reads only the experimental
+tables in the `ALICE_*` folders.
+
+How the review was done:
+
+- `pyflakes` and `py_compile` on every file.
+- A cross-check of every key the analysis scripts read against the keys the
+  database producer `fetch_Qnch_from_hdf5.py` writes.
+- A line-by-line read of the producer, the top-level analysis scripts,
+  `average_event_spvn_h5_minimumbias_LHC.py`, and the key parts of the spin
+  script.
+- Diffs of the near-copies against their originals: the `ALICE_*/` copies,
+  RHIC vs LHC, and `analyze_dNdy_meanpT.py` vs `analyze_vnch_inte.py`.
+- Small synthetic fixtures to confirm the crashes.
+
+The flow-analysis formulas were checked algebraically against the standard
+Q-cumulant expressions (Bilandzic et al.). Nothing was run on simulated
+events, and no numerical result was compared with experimental data.
+
+Labels used below:
+- **Demonstrated**: reproduced with a fixture or interpreter.
+- **Code reading**: found by inspection only.
+
+## Findings
+
+### A. Wrong results without an error
+
+1. **`fetch_Qnch_from_hdf5.py:607` stores the trigger vector as the
+   associate vector** (code reading). The associate result goes into
+   `vn_vector` (lower case), but line 612 appends `Vn_vector`, which still
+   holds the trigger window (-0.8 < eta < -0.6). So
+   `rn_ch_vnpT_asso` equals `rn_ch_vnpT_trig`. `analyze_pTFlowDecorrelation.py`
+   then computes r_n(pT^a, pT^b) inside one eta window with no gap, instead
+   of between -0.8..-0.6 and 0.6..0.8. Every existing `QnVectors*.pickle` has
+   the same problem, so the database must be regenerated after the fix.
+2. **`analyze_pTFlowDecorrelation.py:52`, `:63`: highest pT bin dropped, and a
+   biased denominator** (code reading).
+   - `range(npTbins - 1)` loops over bins, not edges, so the 2.5–3 GeV
+     trigger bin never appears in the output.
+   - The denominator uses `<|Q_n|^2>` within one window. That includes
+     self-correlations and has no gap. The usual definition uses
+     `<Q_n^trig(p_T) Q_n^asso*(p_T)>` at equal pT.
+3. **`ALICE_pPb5TeV_ch_vneta/analyze_vneta_3sub.py:95-110`: the 3×2PC
+   numerator averages the wrong quantity** (code reading). The docstring
+   defines v_n² = <Q(eta) Q_a*><Q(eta) Q_b*>/<Q_a Q_b*>. The code instead
+   averages the product within each event, `<(Q(eta) Q_a*)(Q(eta) Q_b*)>`.
+   This yields roughly sqrt(<v⁴>/<v²>), which lies above v_n{2} when flow
+   fluctuates. The same Q(eta) also appears twice, unconjugated.
+4. **`analyze_vnpTCorr.py:67-72`: wrong four-particle term in var(v_n²)**
+   (code reading). The leading term is `Re(Q_a Q_b*)**2`. The 2-subevent
+   estimator of <|V_n|⁴> needs `Re[(Q_a Q_b*)**2]`, which is the form used
+   in `analyze_vnch_inte.py:752`. The difference, `Im(Q_a Q_b*)**2`,
+   inflates var(v_n²) and so lowers rho_n.
+5. **`ALICE_run2_dNdy_and_pTSpectra/analyze_pTSpectra.py:29`: wrong
+   spectrum errors** (code reading). The code uses
+   `err = sqrt(mean)/sqrt(nev)`, which treats an invariant yield density as
+   a Poisson count. The error should be `std/sqrt(nev)`.
+6. **`average_event_spvn_h5_minimumbias_{LHC,RHIC}.py`: the "with rapidity
+   gap" vn{2} of identified particles is a charged-hadron quantity** (code
+   reading). The gapped vn{2} always comes from the charged-hadron
+   reference files: 2.8 < |eta| < 5.1 for LHC, 0.5 < |eta| < 1 or 2.5 for
+   RHIC. It is still written into every particle's
+   `*_integrated_observables_with_rapidity_gap.dat`. The pion, kaon, and
+   proton files therefore show forward charged-hadron vn{2}.
+7. **`average_event_spvn_h5_minimumbias_*.py` `calculate_vn_eta`: biased
+   reference normalization** (code reading). The denominator
+   `<|Q_ref|^2>` keeps the self-correlation term N_ref. For the
+   mid-rapidity references (-0.5..0.5 and -1..1), the particles of interest
+   also overlap the reference window. Both effects bias vn(eta). The bias is
+   small when the oversampled multiplicity is large, but it is larger in
+   peripheral bins.
+8. **Output files are appended, not replaced** (code reading). Most
+   `analyze_*.py` scripts open their outputs with `'a'` whenever the file
+   already exists. Running a script twice in the same folder duplicates the
+   centrality rows. Mixing configurations in one folder mixes their results.
+9. **Smaller numerical issues** (code reading):
+   - *Retracted:* the first version of this note said dN/deta/dpT in
+     `calcualte_inte_VnpT_pTeta` is about 1 % low, because it divides by the
+     window width after the ±0.001 edge offsets. That is wrong. The offsets
+     give each edge bin a weight of 0.51, not 0.5, so the summed weights of
+     a 0.2-wide window are 2.02 bins, and the width 0.202 matches them. A
+     fixture with unit density gives exactly 1/(0.1 × 0.1) = 100.
+   - `fetch_Qnch_from_hdf5.py:385`, `calcualte_inte_Vneta_pTeta`
+     (`weightType == 1`): the pT-weighted Vn is divided by N instead of
+     sum(pT·N). Its only use, the STAR reference in
+     `analyze_vnRapidityDistribution.py`, cancels the factor to first order.
+   - `analyze_vnch_inte.py:870` and `:901` (and their copies): the slice
+     `[:, 2:-1]` includes the ET column. The vn{2} files therefore get an
+     extra tenth "harmonic" that is really ET, while the header says n = 1–9.
+   - `calcualte_vn_2_with_gap` sets `dN2 = dN1` in six files
+     (`analyze_vnch_inte.py:900` and copies, and the three `average_event_*`
+     scripts). The result is unchanged only because each event's term is a
+     ratio.
+   - `average_event_spvn_*` `calculate_vn4_diff`: the differential 4-particle
+     weight is `m_p (M-1)(M-2)(M-3)`. Without overlap it should be
+     `m_p M (M-1)(M-2)`, an error of about 3/M. Raising d_n{4} to the fourth
+     power also loses its sign.
+   - `average_event_spvn_*` `calculate_rn_eta` drops the last eta point when
+     writing.
+   - In several jackknife loops, events that fail the `C_n{4} < 0` test add
+     0, not NaN, to r2, F2, and the other ratios. This pulls their means
+     toward 0.
+   - Some output headers do not match their columns: the en{4} error is
+     labeled en{2}_err in `analyze_eccn.py`, error columns are missing in
+     `analyze_pTfluct.py`, and the first column of the dilepton v2(M) file is
+     labeled pT.
+
+### B. Crashes (scripts that cannot run)
+
+1. **The producer fails if the first event is skipped** (demonstrated). The
+   global `etaArr` and `pTArr` are set only when `ievent == 0`
+   (`fetch_Qnch_from_hdf5.py:530`). If that event has bad vn data, it is
+   skipped at line 498, and every later event raises `KeyError: 'etaArr'`.
+   Reproduced with a two-event HDF5 file.
+2. **`average_event_spvn_h5_minimumbias_RHIC.py:124`** (demonstrated). The
+   annotation `-> Bool` names an object that does not exist in numpy. Python
+   ≤ 3.13 evaluates it when the function is defined, so the script stops
+   with `NameError`. This happens after the arguments are parsed and the
+   output folder is created; without arguments, the usage message comes
+   first. Python 3.14 defers annotations, so the script runs there. Checked
+   with Python 3.9.6 and 3.14.4.
+3. **`analyze_NchpTCorr.py` and `analyze_eccn.py` do not skip the
+   `'global'` entry** (demonstrated). Both raise `KeyError: 'Nch'` on any
+   database the current producer writes.
+4. **`analyze_thermal_dileptons.py:162` reads `etaArr` from an event**
+   (demonstrated). The producer stores it only under `data['global']`, so
+   the script raises `KeyError: 'etaArr'`.
+5. **Scripts that read keys the producer never writes** (code reading of the
+   key cross-check). These fail with `KeyError` whatever the producer flags:
+
+   | Script | Missing keys |
+   | --- | --- |
+   | `analyze_eccn.py` | `ALICE_eta_-0p8_-0p4_pT_0p2_3`, `ALICE_eta_0p4_0p8_pT_0p2_3` |
+   | `analyze_vnch_inte.py` (top level) | the same two keys |
+   | `analyze_vnpTCorr.py` | `ALICE_eta_-0p4_0p4`, `ALICE_eta_±0p4…0p8` (no pT suffix) |
+   | `analyze_nonlinear_coef_v2.py` … `v9.py` | `ALICE_eta_-0p4_0p4`, `ALICE_eta_±0p4…3p2`, `STAR_eta_…` (no pT suffix) |
+   | `analyze_vnpT_3sub.py` | `allParticles_Vneta`, `chVnpT_eta_-0p5_0p5`, `STAR_eta_±…1p5_pT_0p2_2` |
+
+   Some keys exist only with certain producer settings:
+   - `expFlag = "STAR"`: `chVneta_pT_0p15_2`, `chVneta_pTw_pT_0p15_2`, and the
+     `STAR_*` keys, used by `analyze_pTfluct.py`,
+     `analyze_vnRapidityDistribution.py`, and the photon and dilepton
+     scripts.
+   - `initialFlag = True`: `ecc_n`.
+   - `photonFlag = True`: `photon_*`, `dilepton_*`, and `Ncoll`.
+6. **`combine_pickle_files.py`** (code reading). When the key sets overlap, it
+   renames every key of the second file, including `'global'`, which
+   becomes `'global_a'`. Scripts that filter with `event_name != 'global'`
+   then treat `'global_a'` as an event and raise `KeyError`; scripts that
+   filter with `'global' not in event_name` are unaffected. The suffix is
+   `letters[i]`, so merging more than 26 files raises `IndexError`.
+
+### C. Robustness and reproducibility
+
+- `average_event_spin_h5_minimumbias.py:535` picks the Ψ_n branch with an
+  unseeded `random.randrange`, so the S^μ(φ) outputs differ from run to run.
+- These scripts hard-code a grid instead of reading it from the database:
+  - `analyze_vnRapidityDistribution.py`, `analyze_thermal_photons.py`:
+    `etaArr = linspace(-7, 7, nEta)`.
+  - `average_event_spvn_*`: a 0.1 GeV pT bin width in `calcualte_inte_vn`.
+  - `analyze_HBTcorrelation*.py`: a 31-point q grid.
+
+  They match the current toolkit defaults (`rapidity_dis_min/max` = ±7 and
+  `npT` 41 from 0.05 to 4.05 GeV), but they break silently if those change.
+- The producer builds `etaArr` and `pTArr` from rounded end points of two
+  other files. It then uses them as the grid of
+  `particle_*_pTeta_distribution.dat`. Reading the grid from that file
+  itself would remove the cross-file assumption.
+- The LHC, RHIC, and spin averaging scripts call `input()` when the output
+  folder exists, so they block or fail in batch jobs.
+- A missing dataset in an event (`eventGroup.get` returns `None`) shows up
+  as an indexing error, not as a message naming the file.
+- `analyze_HBTcorrelation.py` fits `lambda·exp(-R²q²)` with no `1 +`
+  offset. This is right only if the toolkit's num/denorm ratio is C − 1;
+  that was not checked against the toolkit. The cross terms are written as
+  `R_os²` and `R_ol²`, so they cannot be negative. A failed `curve_fit`
+  stops the whole analysis.
+- Unused code: `computeJKMeanandErr` is defined but unused in several
+  files, and `analyze_eccn.py` loads two unused Q-vector arrays (which are
+  also missing keys).
+
+### Checked and found correct (code reading)
+
+- Q-cumulant expressions:
+  - 2-, 4-, and 6-particle cumulants: `calculate_vn4_vn6`.
+  - 2-subevent 4-particle cumulant: `calculate_vn4_2sub`.
+  - 2-subevent symmetric cumulants SC(3,2) and SC(4,2), and the
+    χ_211 three-particle correlator, including their self-correlation
+    terms.
+  - c_n{6}, v_n{6}, and γ₁, in `analyze_vnch_inte.py` and its copies.
+- The jackknife error formula `sqrt((n-1)/n · Σ(x_i - x̄)²)`.
+- vn{SP}(pT) in `analyze_vnpT.py` and `calculate_vn_diff_SP`: the POI and
+  reference windows sit on opposite sides, and the pair weights are right.
+- The CMS-style r_n(eta) in `analyze_longitudinalFlowDecorrelation.py`,
+  which assumes a symmetric eta grid.
+- Yield-weighted merging of the photon channels in the producer. The photon
+  and dilepton dataset names match the current MUSIC output, as checked in
+  [2026-12-04-music-in-memory-photon-emission.md](2026-12-04-music-in-memory-photon-emission.md).
+
+## Checks performed
+
+- `pyflakes` 3.x (scratch venv, Python 3.9) on all files. Apart from
+  `Bool`, every name flagged as possibly undefined exists in numpy 2.4.4.
+  `py_compile` reported only invalid-escape warnings, in the docstrings at
+  `average_event_spvn_*:1169/1187` and `analyze_vnpTCorr.py:35`.
+- A synthetic pickle shaped like the producer output: `analyze_NchpTCorr.py`
+  and `analyze_eccn.py` raise `KeyError: 'Nch'`, and
+  `analyze_thermal_dileptons.py` raises `KeyError: 'etaArr'`.
+- A two-event HDF5 fixture whose first event has 1D vn data:
+  `fetch_Qnch_from_hdf5.py` raises `KeyError: 'etaArr'`.
+- `-> Bool` with `from numpy import *`: `NameError` on Python 3.9.6, runs on
+  Python 3.14.4.
+
+Fixtures were kept in the session scratch folder, not in the repository.
+
+## Not checked and open questions
+
+- Nothing was run on real event databases, so the size of the biases in A.2,
+  A.3, A.4, A.6, and A.7 is not quantified.
+- The column layouts of the toolkit files (`*_vndata_*`, `*_pTeta_distribution`,
+  `*_dNdeta_*`, and the HBT files) were taken from how the scripts index
+  them. They were not checked against the toolkit source pinned at `fc4a1c6`.
+- `analyze_HBTcorrelation_ebe.py`, `analyze_nonlinear_coef_v*.py`, and
+  `analyze_vnpT_3sub.py` were checked only for structure and keys. They
+  cannot run on current databases.
+- In the p–Pb scripts, the centrality detector sign (V0A at -5.1..-2.8)
+  depends on which beam the model treats as the projectile. This was not
+  checked against the event generator.
+
+## Fixes applied (2026-12-06)
+
+| Finding | Change |
+| --- | --- |
+| A.1 | `fetch_Qnch_from_hdf5.py`: the associate window result is now stored in `Vn_vector`, so `rn_ch_vnpT_asso` holds 0.6 < eta < 0.8. |
+| B.1 | `fetch_Qnch_from_hdf5.py`: `etaArr` and `pTArr` are set from the first good event (`"etaArr" not in outdata["global"]`), not from `ievent == 0`. |
+| A.2 | `analyze_pTFlowDecorrelation.py`: all pT bins are used. r_n = V_nΔ(a,b)/sqrt(V_nΔ(a,a) V_nΔ(b,b)), where V_nΔ(a,b) = Re<Q^trig(a) Q^asso*(b)>/<N^trig(a) N^asso(b)> between the gapped windows. Each correlator is averaged over events before the ratio. |
+| A.3 | `ALICE_pPb5TeV_ch_vneta/analyze_vneta_3sub.py`: v_n² = <<2>>_{eta,A} <<2>>_{eta,B}/<<2>>_{A,B}, with each correlator pair-weighted and averaged over events. The reference windows are the same as before. |
+| A.4 | `analyze_vnpTCorr.py`: the leading four-particle term is now `Re[(Q_a Q_b*)²]` for n = 2, 3, 4. |
+| A.5 | `analyze_pTSpectra.py`: error = std/sqrt(nev). |
+| A.9 (`dN2 = dN1`) | `dN2 = dN2.reshape(...)` in the six copies of `calcualte_vn_2_with_gap`. The result is unchanged. |
+
+**Effect on results.** A.1 changes the stored associate vectors, so
+`QnVectors*.pickle` files written before this fix still have the wrong data
+for r_n(pT) and must be regenerated. A.2, A.3, and A.4 change the values of
+r_n(pT^a, pT^b), the p–Pb v_n(eta), and rho_n. A.5 changes only the
+spectrum error bars. Other observables are unchanged.
+
+**Validation** (synthetic fixtures in the session scratch folder):
+
+- **Producer.** The HDF5 fixture has a bad first event and two good events,
+  with v2 = 0.10 for eta > 0 and 0.05 for eta < 0. The bad event is skipped,
+  and the grids come from the next event (eta -7…7, pT 0.1…4.0).
+  `rn_ch_vnpT_trig` gives v2 = 0.05 and `rn_ch_vnpT_asso` gives 0.10 in all
+  six pT bins. dN/deta/dpT for unit density is exactly 100.
+- **r_n(pT^a, pT^b).** 4000 events, with a Gaussian flow-angle jitter
+  σ = 0.15 for each pT bin. The expected r_2 is exp(-4σ²) = 0.9139 off the
+  diagonal and 1 on it. The output has all 21 pairs, including the
+  2.5–3 GeV bin. The diagonal is 1.00000. The off-diagonal mean is 0.9118,
+  with a largest deviation of 0.0083 and a mean jackknife error of 0.0042.
+  That is within 2σ, which is the expected spread for 15 values.
+- **3×2PC v_n(eta).** 2000 events with factorized flow c(eta)·ε and
+  Rayleigh-distributed ε. The expected value is c(eta)·sqrt(<ε²>). At eta =
+  0 and ±1, ±4, the output agrees to 1 × 10⁻⁶; the residual comes from
+  interpolating the reference windows. The old estimator gives
+  c·sqrt(<ε⁴>/<ε²>), which is 36 % higher.
+- **Four-particle term (A.4).** 50 events with 7 + 6 particles, compared
+  with a brute-force average of cos n(φ1 + φ2 − φ3 − φ4) over all distinct
+  quadruples (1, 2 in A; 3, 4 in B). The fixed expression agrees to 10
+  digits (0.0101013635). The old expression gives 0.0447.
+- **Spectrum errors.** The relative error at pT = 0.1 GeV equals
+  std/sqrt(n) (0.0394). The old value was 0.0344.
+- **vn{2} gap function.** `ALICE_run2_ch_vn/analyze_vnch_inte.py` returns
+  the input v2{2} = 0.0700 for the gapped subevents.
+- `py_compile`, `pyflakes` (no new warnings), and YAPF (no diff) pass on
+  all edited files.
+
+### Crash fixes (2026-12-06)
+
+| Finding | Change |
+| --- | --- |
+| B.2 | `average_event_spvn_h5_minimumbias_RHIC.py`: `-> Bool` → `-> bool`. |
+| B.3 | `analyze_NchpTCorr.py`, `analyze_eccn.py`: build `dNdyDict` without `'global'` and select events from it, as the other scripts do. |
+| B.4 | `analyze_thermal_dileptons.py`: `etaArr` is read from `data['global']`. |
+| B.5 (part) | `fetch_Qnch_from_hdf5.py`: added the ALICE subevent windows `ALICE_eta_-0p8_-0p4_pT_0p2_3` and `ALICE_eta_0p4_0p8_pT_0p2_3`, next to the existing `ALICE_eta_-0p4_0p4_pT_0p2_3`. They are read by `analyze_vnch_inte.py` and `analyze_eccn.py`. `analyze_vnpTCorr.py` now reads the `_pT_0p2_3` keys of its three windows; 0.2 < pT < 3 GeV is the ALICE cut for rho(v_n², [pT]). |
+| B.6 | `combine_pickle_files.py`: keeps one `'global'` entry, taken from the first file that has one, and warns if a later file's grids differ. Only event keys are checked for overlap and renamed. The suffix falls back to the file index after 26 files, and a rename that would overwrite an existing event stops with an error. |
+
+New producer outputs: the two added windows add two keys per event.
+Existing keys and values are unchanged.
+
+Crash-fix validation:
+
+- **Producer.** A 60-event HDF5 fixture with random event planes and
+  Rayleigh-fluctuating v2 and v3 runs through the producer.
+- **Analysis scripts.** On that database, with the keys of other producer
+  flags added (`ecc_n`, `Ncoll`, `dilepton_MInv`, `chVneta_pT_0p15_2`),
+  `analyze_vnch_inte.py`, `analyze_eccn.py`, `analyze_NchpTCorr.py`,
+  `analyze_vnpTCorr.py`, and `analyze_thermal_dileptons.py` all exit with
+  status 0 and no traceback.
+- **Gapped vn{2}.** The 0–5 % v2{2} with a gap from the new windows is
+  0.098742. The expected sqrt(<v2²>) of the selected events is 0.09874.
+- **Degenerate toy outputs.** `analyze_vnpTCorr.py` gives rho_2 = NaN,
+  because <pT> is the same in every toy event, and
+  `analyze_NchpTCorr.py` gives empty bins, because each bin needs at least
+  two events. Both follow from the toy data, not from the code.
+- **Merging.** Merging three databases (two overlapping, one with a shifted
+  `etaArr`) gives 111 entries = 1 `global` + 30 + 40 + 40 events and prints
+  the grid warning. `analyze_NchpTCorr.py` and
+  `analyze_rapiditydistributions.py` run on the merged file.
+- **RHIC script.** With arguments, the previous version raises
+  `NameError: Bool` on Python 3.9.6, and the fixed version gets past the
+  definition. The fixture lacks the RHIC-specific files, so no event passes
+  `check_an_event_is_good`. The script then fails inside numpy instead of
+  reporting that no event is usable; this behavior is unchanged.
+
+### Stale-key scripts (2026-12-06)
+
+Changes:
+
+- **Nonlinear-response windows.** `analyze_nonlinear_coef_v2.py` …
+  `v9.py` now use the ALICE windows 0.4 < |eta| < 0.8 with
+  0.2 < pT < 3 GeV (`ALICE_eta_-0p8_-0p4_pT_0p2_3`,
+  `ALICE_eta_0p4_0p8_pT_0p2_3`) and `ALICE_eta_-0p4_0p4_pT_0p2_3`. The
+  earlier 0.4 < |eta| < 3.2 windows were a device to gain statistics in
+  boost-invariant simulations, per the author. Results from the new windows
+  have lower statistics. They are not comparable with earlier 3.2-window
+  results.
+- **STAR fields in the producer.** With `expFlag = "STAR"`,
+  `fetch_Qnch_from_hdf5.py` now also writes the fields that
+  `analyze_vnpT_3sub.py` needs for the STAR vn(pT) analysis:
+  - `STAR_eta_-1p5_-0p5_pT_0p2_2` and `STAR_eta_0p5_1p5_pT_0p2_2`: TPC
+    subevents, in the STAR kinematic-cut table.
+  - `chVnpT_eta_-0p5_0p5`: charged-hadron vn(pT) in |eta| < 0.5, built like
+    `chVnpT_eta_±0p6_0p8`.
+  - `allParticles_Vneta`: vn(eta) of charged hadrons
+    (`particle_9999_pTeta_distribution`), with no pT cut (0–4 GeV). It is
+    the EPD reference for −5.1 < eta < −2.13. Charged hadrons were chosen
+    because the STAR EPD detects charged particles; the field name is kept
+    for `analyze_vnpT_3sub.py`.
+  - `chVneta_pT_0p2_2`: already written in STAR mode.
+
+  ALICE-mode output is unchanged by these additions.
+- **3-subevent resolution.** `analyze_vnpT_3sub.py` now uses the real parts
+  of the resolution terms, <cos n(Ψ_a − Ψ_b)>, before the square root.
+  Before, they stayed complex and only the real part of the final result was
+  kept, with a `ComplexWarning`.
+
+Checks:
+
+- **STAR producer.** A scratch copy of the producer with `expFlag = "STAR"`
+  was run on a 200-event HDF5 fixture with factorized flow
+  vn(pT) = 0.03·pT·ε·e^{inΨ} and Rayleigh-distributed ε. All five fields
+  are written, with shapes (7, 40), (13, 141), (13, 141), (13,), and (13,).
+- **STAR vn(pT) in 0–10 %.**
+  - Event-plane method (`method = 1`): equals c(pT)·<ε> to 6 digits.
+  - Scalar-product method with the EPD and TPC 3-subevent resolution:
+    equals c(pT)·sqrt(<ε²>) within 2·10⁻⁴ relative. That is the size of the
+    jackknife bias from averaging sqrt over 20 leave-one-out samples.
+  - No warnings after the real-part change.
+  - With the flow in `particle_99999` set to zero in the fixture, the
+    result is unchanged (v2 = 0.038833 at pT = 1 GeV). This confirms that
+    `allParticles_Vneta` comes from the charged hadrons.
+- **Nonlinear response.** A 6000-event database in the producer's vector
+  format has V4 = 0.8·V2² + L4, V5 = 1.5·V2·V3 + L5, and quadratic couplings
+  up to V9. `analyze_nonlinear_coef_v2.py` … `v9.py` all run.
+  - In 0–5 %, χ₄₂₂ = 0.785 ± 0.057 and χ₅₂₃ = 1.39 ± 0.15.
+  - The linear rms values are 0.0097 and 0.0077, against inputs of 0.010 and
+    0.008.
+  - χ₄₁₃ = 0.4 ± 1.6, against a true value of 0.
+  - An earlier fixture with V4…V9 = 0 gives `LinAlgError: Singular matrix`
+    in v4–v9. That comes from the fixture, not the code.
+- All 24 edited scripts pass YAPF with no diff and `pyflakes` with no new
+  warnings.
+
+## Remaining suggestions (not applied)
+
+- The averaging scripts should report clearly when no event passes
+  `check_an_event_is_good`.
+- Not changed:
+  - Output files that are appended on reruns (A.8).
+  - The identified-particle gap vn{2} labeling (A.6).
+  - The `calculate_vn_eta` reference normalization (A.7).
+  - The smaller items in A.9.
+- `analyze_vnpT_3sub.py` writes `poiSpVn[:, 0, :]`, which is dN/deta/dpT
+  from the producer, under the header `dN/(pTdpT)`. The vn(pT) values do
+  not depend on this, but the spectrum column is mislabeled.

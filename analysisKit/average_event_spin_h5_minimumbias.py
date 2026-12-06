@@ -122,7 +122,7 @@ def calcualte_vn_2_with_gap(vn_data_array_sub1, vn_data_array_sub2):
     dN1 = real(vn_data_array_sub1[:, 0])
     dN1 = dN1.reshape(len(dN1), 1)
     dN2 = real(vn_data_array_sub2[:, 0])
-    dN2 = dN1.reshape(len(dN2), 1)
+    dN2 = dN2.reshape(len(dN2), 1)
     Qn_array1 = dN1*vn_data_array_sub1[:, 2:]
     Qn_array2 = dN2*vn_data_array_sub2[:, 2:]
 

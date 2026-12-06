@@ -84,56 +84,39 @@ def calculate_vneta_3sub(etaArr, dataArr, dataRef, etaRef1, etaRef2, etaRef3,
     dNRef4 = np.array(dNRef4).reshape((nev, 1))
 
     Qneta = dataArr[:, nOrder + 1, :]*dataArr[:, -1, :]
-    dNeta = dataArr[:, -1, :]
+    dNeta = np.real(dataArr[:, -1, :])
 
-    vnNum = np.zeros([nev, nEta])
-    n2Num = np.zeros([nev, nEta])
-    poiIdx = np.abs(etaArr) < 1.5
-    vnNum[:, poiIdx] = np.real(Qneta[:, poiIdx]*np.conj(QnRef3)*Qneta[:, poiIdx]
-                               *np.conj(QnRef4))
-    n2Num[:, poiIdx] = (np.real(dNeta[:, poiIdx]*dNRef3*dNeta[:, poiIdx]*dNRef4)
-                        + 1e-16)
-    poiIdx = etaArr < -1.5
-    vnNum[:, poiIdx] = np.real(Qneta[:, poiIdx]*np.conj(QnRef2)*Qneta[:, poiIdx]
-                               *np.conj(QnRef4))
-    n2Num[:, poiIdx] = (np.real(dNeta[:, poiIdx]*dNRef2*dNeta[:, poiIdx]*dNRef4)
-                        + 1e-16)
-    poiIdx = etaArr > 1.5
-    vnNum[:, poiIdx] = np.real(Qneta[:, poiIdx]*np.conj(QnRef1)*Qneta[:, poiIdx]
-                               *np.conj(QnRef3))
-    n2Num[:, poiIdx] = (np.real(dNeta[:, poiIdx]*dNRef1*dNeta[:, poiIdx]*dNRef3)
-                        + 1e-16)
-
-    vnDenMid = np.real(QnRef3*np.conj(QnRef4))
-    n2DenMid = np.real(dNRef3*dNRef4) + 1e-16
-    vnDenBack = np.real(QnRef2*np.conj(QnRef4))
-    n2DenBack = np.real(dNRef2*dNRef4) + 1e-16
-    vnDenFoward = np.real(QnRef1*np.conj(QnRef3))
-    n2DenFoward = np.real(dNRef1*dNRef3) + 1e-16
+    QnRef = {1: QnRef1, 2: QnRef2, 3: QnRef3, 4: QnRef4}
+    dNRef = {1: dNRef1, 2: dNRef2, 3: dNRef3, 4: dNRef4}
+    # (POI eta range, reference A, reference B) with gaps to both references
+    etaRegions = [
+        (np.abs(etaArr) < 1.5, 3, 4),
+        (etaArr < -1.5, 2, 4),
+        (etaArr > 1.5, 1, 3),
+    ]
 
     # calcualte observables with Jackknife resampling method
+    # v_n^2(eta) = <<2>>_{eta,A} <<2>>_{eta,B} / <<2>>_{A,B}, each <<2>>
+    # averaged over events with the number of particle pairs as weight
     vnEta_array = np.zeros([nev, nEta])
     for iev in range(nev):
         array_idx = [True]*nev
         array_idx[iev] = False
         array_idx = np.array(array_idx)
 
-        # average weighted by number of particle pairs
-        poiIdx = np.abs(etaArr) < 1.5
-        vnEta_array[iev, poiIdx] = np.sqrt(
-            (np.mean((vnNum[array_idx, :])[:, poiIdx], axis=0)/np.mean(
-                (n2Num[array_idx, :])[:, poiIdx], axis=0))/
-            (np.mean(vnDenMid[array_idx])/np.mean(n2DenMid[array_idx])))
-        poiIdx = etaArr < -1.5
-        vnEta_array[iev, poiIdx] = np.sqrt(
-            (np.mean((vnNum[array_idx, :])[:, poiIdx], axis=0)/np.mean(
-                (n2Num[array_idx, :])[:, poiIdx], axis=0))/
-            (np.mean(vnDenBack[array_idx])/np.mean(n2DenBack[array_idx])))
-        poiIdx = etaArr > 1.5
-        vnEta_array[iev, poiIdx] = np.sqrt(
-            (np.mean((vnNum[array_idx, :])[:, poiIdx], axis=0)/np.mean(
-                (n2Num[array_idx, :])[:, poiIdx], axis=0))/
-            (np.mean(vnDenFoward[array_idx])/np.mean(n2DenFoward[array_idx])))
+        for poiIdx, refA, refB in etaRegions:
+            QnPOI = Qneta[array_idx][:, poiIdx]
+            dNPOI = dNeta[array_idx][:, poiIdx]
+            QA = QnRef[refA][array_idx]
+            QB = QnRef[refB][array_idx]
+            NA = np.real(dNRef[refA][array_idx])
+            NB = np.real(dNRef[refB][array_idx])
+            corrA = (np.mean(np.real(QnPOI*np.conj(QA)), axis=0)
+                     /np.mean(dNPOI*NA, axis=0))
+            corrB = (np.mean(np.real(QnPOI*np.conj(QB)), axis=0)
+                     /np.mean(dNPOI*NB, axis=0))
+            corrAB = np.mean(np.real(QA*np.conj(QB)))/np.mean(NA*NB)
+            vnEta_array[iev, poiIdx] = np.sqrt(corrA*corrB/corrAB)
     vnEta_array = np.nan_to_num(vnEta_array)
     vnMean, vnErr = computeJKMeanandErr(vnEta_array)
 

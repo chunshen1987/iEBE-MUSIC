@@ -159,7 +159,7 @@ for icen in range(len(centralityCutList) - 1):
     QnArrEta = []
     Ncoll = []
     MInvArr = data[selected_events_list[0]]['dilepton_MInv'][:, 0]
-    etaArr = data[selected_events_list[0]]['etaArr']
+    etaArr = data['global']['etaArr']
     nM = len(MInvArr)
     neta = len(etaArr)
     for event_name in selected_events_list:
