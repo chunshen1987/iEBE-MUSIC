@@ -9,6 +9,21 @@ import numpy as np
 written_files = set()
 
 
+def jackknife_mean_err(sample_array):
+    """
+        mean and error of the jackknife samples of a ratio; samples where the
+        ratio is undefined (C_n{4} or C_n{6} with the wrong sign) are NaN.
+        The ratio is reported as 0 +/- 0 unless every sample is defined.
+    """
+    nev = len(sample_array)
+    if nev == 0 or not np.all(np.isfinite(sample_array)):
+        return 0., 0.
+    sample_mean = np.mean(sample_array)
+    sample_err = np.sqrt((nev - 1.)/nev*np.sum(
+        (sample_array - sample_mean)**2.))
+    return sample_mean, sample_err
+
+
 def help_message():
     print("Usage: {0} database_file".format(sys.argv[0]))
     exit(0)
@@ -603,12 +618,12 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     # calcualte observables with Jackknife resampling method
     C2_4_array = np.zeros(nev)
     C3_4_array = np.zeros(nev)
-    r2_array = np.zeros(nev)
-    r3_array = np.zeros(nev)
-    F2_array = np.zeros(nev)
-    F3_array = np.zeros(nev)
-    r26_array = np.zeros(nev)
-    gamma1_array = np.zeros(nev)
+    r2_array = np.full(nev, np.nan)
+    r3_array = np.full(nev, np.nan)
+    F2_array = np.full(nev, np.nan)
+    F3_array = np.full(nev, np.nan)
+    r26_array = np.full(nev, np.nan)
+    gamma1_array = np.full(nev, np.nan)
     for iev in range(nev):
         array_idx = [True]*nev
         array_idx[iev] = False
@@ -685,15 +700,11 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     f.close()
 
     # now the ratios
-    r2_mean = np.mean(r2_array)
-    r2_err = np.sqrt((nev - 1.)/nev*np.sum((r2_array - r2_mean)**2.))
-    r3_mean = np.mean(r3_array)
-    r3_err = np.sqrt((nev - 1.)/nev*np.sum((r3_array - r3_mean)**2.))
+    r2_mean, r2_err = jackknife_mean_err(r2_array)
+    r3_mean, r3_err = jackknife_mean_err(r3_array)
 
-    F2_mean = np.mean(F2_array)
-    F2_err = np.sqrt((nev - 1.)/nev*np.sum((F2_array - F2_mean)**2.))
-    F3_mean = np.mean(F3_array)
-    F3_err = np.sqrt((nev - 1.)/nev*np.sum((F3_array - F3_mean)**2.))
+    F2_mean, F2_err = jackknife_mean_err(F2_array)
+    F3_mean, F3_err = jackknife_mean_err(F3_array)
     results = [
         r2_mean, r2_err, F2_mean, F2_err, r3_mean, r3_err, F3_mean, F3_err
     ]
@@ -710,11 +721,8 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     f.write("\n")
     f.close()
 
-    r26_mean = np.mean(r26_array)
-    r26_err = np.sqrt((nev - 1.)/nev*np.sum((r26_array - r26_mean)**2.))
-    gamma1_mean = np.nan_to_num(np.mean(gamma1_array))
-    gamma1_err = np.nan_to_num(
-        np.sqrt((nev - 1.)/nev*np.sum((gamma1_array - gamma1_mean)**2.)))
+    r26_mean, r26_err = jackknife_mean_err(r26_array)
+    gamma1_mean, gamma1_err = jackknife_mean_err(gamma1_array)
     if outputFileName64 in written_files:
         f = open(outputFileName64, 'a')
     else:
@@ -774,10 +782,10 @@ def calculate_vn4_2sub(vn_data_array1, vn_data_array2, outputFileName_vn4,
     # calcualte observables with Jackknife resampling method
     C2_4_array = np.zeros(nev)
     C3_4_array = np.zeros(nev)
-    r2_array = np.zeros(nev)
-    r3_array = np.zeros(nev)
-    F2_array = np.zeros(nev)
-    F3_array = np.zeros(nev)
+    r2_array = np.full(nev, np.nan)
+    r3_array = np.full(nev, np.nan)
+    F2_array = np.full(nev, np.nan)
+    F3_array = np.full(nev, np.nan)
     for iev in range(nev):
         array_idx = [True]*nev
         array_idx[iev] = False
@@ -848,15 +856,11 @@ def calculate_vn4_2sub(vn_data_array1, vn_data_array2, outputFileName_vn4,
     f.close()
 
     # now the ratios
-    r2_mean = np.mean(r2_array)
-    r2_err = np.sqrt((nev - 1.)/nev*np.sum((r2_array - r2_mean)**2.))
-    r3_mean = np.mean(r3_array)
-    r3_err = np.sqrt((nev - 1.)/nev*np.sum((r3_array - r3_mean)**2.))
+    r2_mean, r2_err = jackknife_mean_err(r2_array)
+    r3_mean, r3_err = jackknife_mean_err(r3_array)
 
-    F2_mean = np.mean(F2_array)
-    F2_err = np.sqrt((nev - 1.)/nev*np.sum((F2_array - F2_mean)**2.))
-    F3_mean = np.mean(F3_array)
-    F3_err = np.sqrt((nev - 1.)/nev*np.sum((F3_array - F3_mean)**2.))
+    F2_mean, F2_err = jackknife_mean_err(F2_array)
+    F3_mean, F3_err = jackknife_mean_err(F3_array)
 
     results = [
         r2_mean, r2_err, F2_mean, F2_err, r3_mean, r3_err, F3_mean, F3_err
@@ -883,7 +887,7 @@ def calcualte_vn_2_no_rap_gap(vn_data_array, outputFileName, cenLabel):
     nev = len(vn_data_array[:, 0])
     dN = np.real(vn_data_array[:, -1])
     dN = dN.reshape(len(dN), 1)
-    Qn_array = dN*vn_data_array[:, 2:-1]
+    Qn_array = dN*vn_data_array[:, 2:-2]
 
     corr = (Qn_array*np.conj(Qn_array) - dN)/(dN*(dN - 1))
     vn_2 = np.nan_to_num(np.sqrt(np.real(np.mean(corr, 0))))
@@ -915,8 +919,8 @@ def calcualte_vn_2_with_gap(vn_data_array_sub1, vn_data_array_sub2,
     dN1 = dN1.reshape(len(dN1), 1)
     dN2 = np.real(vn_data_array_sub2[:, -1])
     dN2 = dN2.reshape(len(dN2), 1)
-    Qn_array1 = dN1*vn_data_array_sub1[:, 2:-1]
-    Qn_array2 = dN2*vn_data_array_sub2[:, 2:-1]
+    Qn_array1 = dN1*vn_data_array_sub1[:, 2:-2]
+    Qn_array2 = dN2*vn_data_array_sub2[:, 2:-2]
 
     corr = (Qn_array1*np.conj(Qn_array2))/(dN1*dN2)
     vn_2 = np.nan_to_num(np.sqrt(np.real(np.mean(corr, 0))))

@@ -104,6 +104,20 @@ if FastFlag:
     particle_list = particle_list[0:7]
 
 
+def jackknife_mean_err(sample_array):
+    """
+        mean and error of the jackknife samples of a ratio; samples where the
+        ratio is undefined (C_n{4} or C_n{6} with the wrong sign) are NaN.
+        The ratio is reported as 0 +/- 0 unless every sample is defined.
+    """
+    nev = len(sample_array)
+    if nev == 0 or not all(isfinite(sample_array)):
+        return 0., 0.
+    sample_mean = mean(sample_array)
+    sample_err = sqrt((nev - 1.)/nev*sum((sample_array - sample_mean)**2.))
+    return sample_mean, sample_err
+
+
 def check_an_event_is_good(h5_event):
     """This function checks the given event contains all required files"""
     required_files_list = [
@@ -688,7 +702,8 @@ def calculate_vn4_diff(QnpT_diff, Qnref):
         Nref = Nref.reshape(len(Nref), 1)
         QnRef_tmp = QnRef_tmp.reshape(len(QnRef_tmp), 1)
         Q2nRef_tmp = Q2nRef_tmp.reshape(len(Q2nRef_tmp), 1)
-        N4POIPairs = NpTPOI*(Nref - 1.)*(Nref - 2.)*(Nref - 3.) + 1e-30
+        # POI and reference do not overlap: m_p M (M - 1) (M - 2) combinations
+        N4POIPairs = NpTPOI*Nref*(Nref - 1.)*(Nref - 2.) + 1e-30
         n4pT = real(QnpT_tmp*QnRef_tmp*conj(QnRef_tmp)*conj(QnRef_tmp)
                     - 2.*(Nref - 1)*QnpT_tmp*conj(QnRef_tmp)
                     - QnpT_tmp*QnRef_tmp*conj(Q2nRef_tmp))
@@ -699,7 +714,7 @@ def calculate_vn4_diff(QnpT_diff, Qnref):
         Cn2ref_arr = zeros(nev)
         Cn4ref_arr = zeros(nev)
         dn4pT_arr = zeros(npT)
-        vn4pT4_arr = zeros([nev, npT])
+        vn4pT_jk = zeros([nev, npT])
         for iev in range(nev):
             array_idx = [True]*nev
             array_idx[iev] = False
@@ -716,17 +731,18 @@ def calculate_vn4_diff(QnpT_diff, Qnref):
                 - 2.*mean(n2pT[array_idx, :], 0)
                 /mean(N2POIPairs[array_idx, :], 0)*Cn2ref_arr[iev])
 
-            vn4pT4_arr[iev, :] = (-dn4pT_arr)**4./((-Cn4ref_arr[iev])**3.)
+            # vn{4}(pT) = -dn{4}(pT)/(-cn{4})^(3/4), keeping the sign of dn{4}
+            if Cn4ref_arr[iev] < 0.:
+                vn4pT_jk[iev, :] = (-dn4pT_arr/(-Cn4ref_arr[iev])**0.75)
+            else:
+                vn4pT_jk[iev, :] = nan
 
-        vn4pT4_mean = mean(vn4pT4_arr, axis=0)
-        vn4pT4_err = sqrt((nev - 1.)/nev*sum(
-            (vn4pT4_arr - vn4pT4_mean)**2., axis=0))
-
+        # vn{4}(pT) is reported only if cn{4} < 0 in every jackknife sample
         vn4pT = zeros(npT)
         vn4pT_err = zeros(npT)
-        idx = vn4pT4_mean > 0
-        vn4pT[idx] = vn4pT4_mean[idx]**(0.25)
-        vn4pT_err[idx] = vn4pT4_err[idx]/(4.*vn4pT4_mean[idx]**(0.75))
+        if all(Cn4ref_arr < 0.):
+            vn4pT = mean(vn4pT_jk, axis=0)
+            vn4pT_err = sqrt((nev - 1.)/nev*sum((vn4pT_jk - vn4pT)**2., axis=0))
         vn4pT_arr.append(vn4pT)
         vn4pT_arr.append(vn4pT_err)
     return (vn4pT_arr)
@@ -1232,14 +1248,14 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     C1_4_array = zeros(nev)
     C2_4_array = zeros(nev)
     C3_4_array = zeros(nev)
-    r1_array = zeros(nev)
-    r2_array = zeros(nev)
-    r3_array = zeros(nev)
-    F1_array = zeros(nev)
-    F2_array = zeros(nev)
-    F3_array = zeros(nev)
-    r26_array = zeros(nev)
-    gamma1_array = zeros(nev)
+    r1_array = full(nev, nan)
+    r2_array = full(nev, nan)
+    r3_array = full(nev, nan)
+    F1_array = full(nev, nan)
+    F2_array = full(nev, nan)
+    F3_array = full(nev, nan)
+    r26_array = full(nev, nan)
+    gamma1_array = full(nev, nan)
     for iev in range(nev):
         array_idx = [True]*nev
         array_idx[iev] = False
@@ -1332,19 +1348,13 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
     f.close()
 
     # now the ratios
-    r1_mean = mean(r1_array)
-    r1_err = sqrt((nev - 1.)/nev*sum((r1_array - r1_mean)**2.))
-    r2_mean = mean(r2_array)
-    r2_err = sqrt((nev - 1.)/nev*sum((r2_array - r2_mean)**2.))
-    r3_mean = mean(r3_array)
-    r3_err = sqrt((nev - 1.)/nev*sum((r3_array - r3_mean)**2.))
+    r1_mean, r1_err = jackknife_mean_err(r1_array)
+    r2_mean, r2_err = jackknife_mean_err(r2_array)
+    r3_mean, r3_err = jackknife_mean_err(r3_array)
 
-    F1_mean = mean(F1_array)
-    F1_err = sqrt((nev - 1.)/nev*sum((F1_array - F1_mean)**2.))
-    F2_mean = mean(F2_array)
-    F2_err = sqrt((nev - 1.)/nev*sum((F2_array - F2_mean)**2.))
-    F3_mean = mean(F3_array)
-    F3_err = sqrt((nev - 1.)/nev*sum((F3_array - F3_mean)**2.))
+    F1_mean, F1_err = jackknife_mean_err(F1_array)
+    F2_mean, F2_err = jackknife_mean_err(F2_array)
+    F3_mean, F3_err = jackknife_mean_err(F3_array)
 
     results = [
         r1_mean, r1_err, F1_mean, F1_err, r2_mean, r2_err, F2_mean, F2_err,
@@ -1358,10 +1368,8 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
                 (i, results[4*i - 4], results[4*i - 3], results[4*i - 2],
                  results[4*i - 1]))
     f.close()
-    r26_mean = mean(r26_array)
-    r26_err = sqrt((nev - 1.)/nev*sum((r26_array - r26_mean)**2.))
-    gamma1_mean = mean(gamma1_array)
-    gamma1_err = sqrt((nev - 1.)/nev*sum((gamma1_array - gamma1_mean)**2.))
+    r26_mean, r26_err = jackknife_mean_err(r26_array)
+    gamma1_mean, gamma1_err = jackknife_mean_err(gamma1_array)
 
     f = open(outputFileName64, 'w')
     f.write("# n  vn{6}/vn{4}  (vn{6}/vn{4})_err  gamma_1  gamma_1_err\n")

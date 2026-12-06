@@ -512,6 +512,56 @@ heavy oversampling change less than this test does.
 works from per-bin vn and dN/dη without counts, so it cannot remove the
 self-correlations the same way. It is not changed.
 
+### Differential vn{4}, failed jackknife samples, ET column (A.9, 2026-12-06)
+
+Fixes for three of the A.9 items:
+
+- **Differential vn{4}(pT).** This is `calculate_vn4_diff` in
+  `average_event_spvn_h5_minimumbias_{LHC,RHIC}.py`. The POI and reference
+  windows do not overlap, so the 4-particle weight is now
+  m_p M (M − 1)(M − 2), not m_p (M − 1)(M − 2)(M − 3). The numerator
+  Re[p Q Q* Q* − 2(M − 1) p Q* − p Q Q₂ₙ*] was already right. Each
+  jackknife sample now holds v_n{4}(pT) = −d_n{4}/(−c_n{4})^{3/4},
+  replacing (−d_n{4})⁴/(−c_n{4})³ followed by a fourth root, so the sign
+  of d_n{4} is kept. The result is written only if c_n{4} < 0 in every
+  jackknife sample; otherwise it is 0 ± 0, as before when the mean failed.
+- **Ratios with failed C_n{4} or C_n{6} samples.** The affected ratios are
+  r_n = v_n{4}/v_n{2}, F_n, v2{6}/v2{4}, and γ1, in the LHC and RHIC
+  scripts, `analyze_vnch_inte.py`, `ALICE_run2_ch_vn/analyze_vnch_inte.py`,
+  and `ALICE_run2_dNdy_and_pTSpectra/analyze_dNdy_meanpT.py`. Their
+  jackknife arrays now start as NaN instead of 0. A new helper,
+  `jackknife_mean_err`, gives the mean and error only if every sample is
+  defined, and otherwise 0 ± 0. Before, failed samples counted as 0 and
+  pulled the mean toward 0. A NaN that slipped through, such as F_n with
+  v_n{4} > v_n{2}, also used to reach the output as `nan`.
+- **ET column in vn{2}.** `calcualte_vn_2_no_rap_gap` and
+  `calcualte_vn_2_with_gap` in the three `analyze_vnch_inte.py`-type
+  scripts now slice `[:, 2:-2]`. That is V1…V9 of the producer layout
+  `[N, <pT>, V1…V9, ET, N_total]`, without ET. The vn{2} files have 9
+  harmonics, as their header says (21 columns, not 23).
+  `analyze_dNdy_meanpT.py` has these functions but does not call them.
+
+Checks:
+
+- **vn{4}(pT) with sampled particles.** 8000 events, about 30 reference
+  particles with v2 = 0.20, and three non-overlapping POI bins of about 60
+  particles with v2 = 0.10, 0.05, and −0.04. Flow does not fluctuate, so
+  v2{4}(pT) equals the input.
+  - New: +0.1003 ± 0.0034, +0.0503 ± 0.0028, −0.0394 ± 0.0027.
+  - Old: +0.0903 ± 0.0033, +0.0451 ± 0.0029, +0.0351 ± 0.0029. That is
+    about 10 % low, close to (M − 3)/M, and the sign of the last bin is lost.
+- **`analyze_vnch_inte.py`, old against new, on the 60-event database.**
+  - Every output file outside these fixes is byte-identical.
+  - The first 21 columns of `vn2_sub.dat` are identical; the ET pair is
+    gone.
+  - In `vn4_over_vn2.dat`, `vn4_2sub_over_vn2.dat`, and `vn6_over_vn4.dat`,
+    rows where all samples pass are unchanged. In rows with failed samples,
+    the new code writes 0 ± 0 where the old code wrote, for example,
+    r3 = 0.54 ± 0.63 or `nan`. This fixture has 5–6 events per bin, so
+    failures are frequent.
+- The LHC and RHIC scripts and both `ALICE_run2_*` copies run to the end.
+  YAPF shows no diff, and `pyflakes` reports no new warnings.
+
 ## Remaining suggestions (not applied)
 
 - The averaging scripts should report clearly when no event passes
@@ -521,7 +571,10 @@ self-correlations the same way. It is not changed.
   the last one is kept.
 - Not changed:
   - The self-correlation terms in the spin script's `calculate_vn_eta`.
-  - The smaller items in A.9.
+  - The A.9 items not fixed above: `calcualte_vn_2_with_gap` with
+    `dN2 = dN1` (its remaining copies), the pT-weighted Vn normalization in
+    the producer, the dropped last eta point in `calculate_rn_eta`, and the
+    mislabeled headers.
 - `analyze_vnpT_3sub.py` writes `poiSpVn[:, 0, :]`, which is dN/deta/dpT
   from the producer, under the header `dN/(pTdpT)`. The vn(pT) values do
   not depend on this, but the spectrum column is mislabeled.
