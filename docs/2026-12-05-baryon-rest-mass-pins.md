@@ -1,4 +1,8 @@
-# Baryon rest mass: 3D-Glauber `50405a1` and MUSIC `8e7bfa0`
+# Charge rest masses: 3D-Glauber and MUSIC pins
+
+Now pinned: 3D-Glauber `a8e03f6`, MUSIC `6cfa020` (see the update on
+2026-12-06 at the end). The sections before it cover the baryon rest mass
+(3D-Glauber `50405a1`, MUSIC `8e7bfa0`).
 
 ## Scope
 
@@ -77,3 +81,72 @@ Not done here: neither package was fetched through `get_code_packages.sh`,
 built, or run, and no event was simulated with m > 0. A fixed-seed
 3D-Glauber + MUSIC run with m = 0 should match the previous pins. That run
 and an ensemble check with m > 0 need the compiled packages.
+
+## Update 2026-12-06: electric charge rest mass
+
+The pins move again:
+
+- 3dMCGlauber goes from `50405a1` to
+  [`a8e03f6`](https://github.com/chunshen1987/3dMCGlauber/commit/a8e03f6e200004b59fd349a70a9cde05de3ef9c2)
+  on `main`. It includes `4331ffa` ("Give electric charges a rest mass in the
+  energy profiles") and a documentation commit.
+- MUSIC goes from `8e7bfa0` to
+  [`6cfa020`](https://github.com/MUSIC-fluid/MUSIC/commit/6cfa0205b32b7a8b0cf9acd984c09effe9651ce1)
+  on `gpu` ("Give string electric charges a rest mass in the strings
+  source").
+
+### Upstream changes (code reading)
+
+This applies the baryon scheme to electric charges. A charge Q takes up to
+|Q| m_Q cosh(y_Q) of its row's energy, after the baryons have taken theirs
+and from what is left of the row. The order is the same: the remnant at its
+end, then the string, then the other remnant. The energy is deposited at
+the charge's `eta_s_Qe` on the string. String files give only `eta_s_Qe`,
+so both packages get y_Q by inverting 3D-Glauber's linear map between the
+string ends, clamped to [y_l, y_r]. Upstream recommends m_Q = m_pi = 0.1396
+GeV as the physical minimum.
+
+- **3dMCGlauber**: new input `electric_charge_rest_mass` (GeV, default 0 =
+  off). Like `baryon_rest_mass`, it affects only the `MakeDensity` profiles
+  and estimators and is excluded from the minimum-bias table key. Upstream
+  reports that, with the input absent, all 13 output files are bit-identical
+  to `50405a1`.
+- **MUSIC**: new input `string_charge_rest_mass` (GeV, default 0 = off) for
+  `Initial_profile` 13 and 131, on both CPU and device. It must be >= 0. It
+  has no effect with `use_rhoQS_to_rhoB_ratios = 1`, because then the
+  charge source follows the baryon source. With m_Q > 0, the rhoQ source
+  moves from the string ends onto the string. Upstream reports that the
+  off runs are byte-identical to the previous revision.
+
+The upstream notes are `doc/2026-12-06-electric-charge-rest-mass.md`
+(3dMCGlauber) and `doc/string_charge_rest_mass.md` (MUSIC). They report
+that at most 0.2 % of |Q| in Au+Au sits in cells with M < m_pi |n_Q|. In
+p+p with `FSElectricQFluctStringBreaking=1`, it is 17 % of the charge on
+strings. These results were not reproduced here.
+
+### Changes in iEBE-MUSIC
+
+- `codes/get_code_packages.sh`: new pins.
+- `config/parameters_dict_master.py`:
+  - `mcglauber_dict['electric_charge_rest_mass'] = 0.`
+  - `music_dict['string_charge_rest_mass'] = 0.`
+  - The `music_dict` header names MUSIC `6cfa020`.
+
+The defaults are off, so default runs and the `config/arXiv_*` sets are
+unchanged. As with the baryons, set the two inputs to the same value when
+using them. The values are not linked automatically.
+
+### Checks
+
+- `bash -n codes/get_code_packages.sh` passes. `git branch -r --contains`
+  shows that both pinned commits are on the upstream branches (3dMCGlauber
+  `main`, MUSIC `gpu`). `get_pinned` fetches by hash in either case.
+- Generating parameter files for `3DMCGlauber_dynamical` as above writes
+  `electric_charge_rest_mass  0.0` to the 3dMCGlauber input and
+  `string_charge_rest_mass  0.0` to `music_input_mode_2`, next to the
+  baryon inputs.
+- The YAPF diff size of `config/parameters_dict_master.py` is unchanged
+  (202 lines), and no added line is longer than 80 characters.
+
+Not done here: neither package was built or run. The fixed-seed comparison
+with the inputs off and an ensemble check with them on are still to do.
