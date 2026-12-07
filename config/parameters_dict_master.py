@@ -706,6 +706,30 @@ iss_dict = {
     #    (overwrites calculate_vn to be 1).
     # 4: fast sampler (FSSW).
     # 5: microcanonical Cooper-Frye sampler.
+    # 6: FSSW looping over fluid cells first: in each cell, the number of
+    #    hadrons is Poisson with the summed thermal yield as its mean, and
+    #    the species are picked with their yields as weights.
+    # 7: canonical ensemble (FSSW): the net baryon number, strangeness, and
+    #    electric charge of the sampled hadrons are fixed integers in every
+    #    event; the charges of any part of the surface fluctuate.
+    # MC_sampling = 7: the net (B, S, Q) of each event default to the surface
+    # means, rounded up with the probability of their fractional parts.
+    # Set an integer to fix it instead (before decays; weak decays change S).
+    # None: not written to iSS_parameters.dat (iSS checks only for the key).
+    'canonical_net_baryon': None,
+    'canonical_net_strangeness': None,
+    'canonical_net_charge': None,
+    'canonical_max_attempts': 1e8,  # give up after this many draws
+    # Finite correlation length for MC_sampling = 7: with
+    # canonical_patch_delta_xperp > 0, the surface is split into spatial
+    # patches, and each patch is sampled canonically at an integer charge
+    # target: its hydro mean plus Gaussian charge transfers with its
+    # neighbors across shared faces. The event total stays fixed.
+    'canonical_patch_delta_xperp': 0.,  # patch size in x and y (fm); 0: off
+    'canonical_patch_delta_eta': 0.5,  # patch size in eta_s (3+1D only)
+    # f: each patch's charge covariance is about f times its grand-canonical
+    # one; 0 fixes every patch at its mean.
+    'canonical_patch_exchange': 0.5,
     'microcanonical_patch_energy': 10.0,  # rest-frame energy per patch (GeV)
     'microcanonical_max_mass': 2.5,  # upper pole mass limit (GeV)
     # Minimum Markov steps per patch before sampling and between events.
@@ -1534,6 +1558,8 @@ def output_parameters_to_files(workfolder=".", *, quiet=False):
                     parameter_name=key_name,
                     parameter_value=parameters_dict[key_name]))
             elif itype == 1:
+                if parameters_dict[key_name] is None:
+                    continue  # leave the parameter unset
                 f.write("{parameter_name} = {parameter_value}\n".format(
                     parameter_name=key_name,
                     parameter_value=parameters_dict[key_name]))

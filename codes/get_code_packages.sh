@@ -36,7 +36,7 @@ get_pinned https://github.com/MUSIC-fluid/MUSIC \
 
 # download iSS particle sampler with in-memory UrQMD, SMASH, and JAM2 transport
 get_pinned https://github.com/chunshen1987/iSS \
-    2e8fa7edad691392501b50dd950b809d39ed64f2 iSS_code
+    8427d8ce47eeb24a419209b8eb5a52b0bc7a1788 iSS_code
 
 # download hadronic afterner (dev branch)
 get_pinned https://github.com/chunshen1987/hadronic_afterburner_toolkit \
