@@ -26,9 +26,18 @@ Charged hadrons: $|eta| < 0.8$ and $p_T \in [0.15, 2.0]$ GeV
 - The correlator is the product of the mean $p_T$ in $0 < \eta < 0.8$ and
   $-0.8 < \eta < 0$, so only pairs across $\eta = 0$ enter; the paper uses all
   pairs in $|\eta| < 0.8$. All pairs would need $\sum p_T^2$ per event, which
-  the database does not store.
+  the database does not store. A blast-wave toy with resonance decays shows
+  that same-half decay pairs correlate positively and cross-half pairs
+  negatively. At full strength, as in data, the cross-half estimator is lower by
+  about 1-3% (0-5%), 0.5-1.5% (30-40%) and 0.3-0.8% (60-70%) in
+  $\sqrt{C}/\langle\langle p_T \rangle\rangle$. Long-range decorrelation
+  adds at most 0.3%. HBT, local conservation and minijets are not included,
+  so these are lower bounds.
 - Each hydro event pools its oversamples, so short-range correlations within one
-  oversample enter with weight about $1/N_{ev}$.
+  oversample enter with weight about $1/N_{ev}$. The model is therefore about
+  1-2% low against the data in central collisions (less elsewhere), and
+  switching it to all pairs would change it by only about
+  $(R_{all} - R_x)/N_{ev}$ (about 0.4% in central collisions).
 - The second output column is $dN_{ch}/d\eta$ in $|\eta| < 0.8$,
   $0.15 < p_T < 2$ GeV (count / 1.6), for interpolating onto the HEPData x axis.
   Whether the HEPData x axis is the all-$p_T$ density is not confirmed: its top

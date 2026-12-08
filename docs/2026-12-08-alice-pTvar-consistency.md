@@ -133,3 +133,57 @@ Checks:
 - **Small samples:** 30 seeds with 1000 events per sample, so about 5–10 events per 1% interval. The mean of C relative to the truth was within 1.1σ in every class (χ² = 4.2 for 11), so the n − 1 normalization leaves no small-sample bias. An earlier set of 30 seeds had one class at 3.5σ (χ² = 21.6), and the rerun did not reproduce it.
 - **Style:** YAPF was applied to the script.
 - **Fixture location:** `/private/tmp/claude-503/s/523959820128/scratchpad/pTvartest/` (not in the repository).
+
+## Estimate: all pairs vs two subevents (issue 3)
+
+This section estimates the effect of correlating only pairs across η = 0 (the script) instead of all pairs in |η| < 0.8 (ALICE), on √C/⟨⟨pT⟩⟩. It is a toy-model estimate, not a model calculation.
+
+**Decomposition.** Write the pair correlation density as C(Δη) = L(Δη) + S(Δη):
+- L is the long-range part from hydrodynamic fluctuations of the event (initial size or entropy).
+- S is the short-range part from particles of a common origin.
+
+The two estimators weight Δη differently. All pairs in |η| < 0.8 follow a triangular distribution with ⟨|Δη|⟩ = 0.53. Cross-half pairs peak at |Δη| = 0.8, with ⟨|Δη|⟩ = 0.8.
+
+**Long-range part.** If L decorrelates linearly by a fraction ε per unit Δη, then C_all/C_x − 1 ≈ 0.27ε. The longitudinal decorrelation of ⟨pT⟩ is not measured. Flow decorrelation (r₂) suggests ε ≲ 2% per unit Δη. That gives at most +0.5% on C, or +0.3% on √C/⟨⟨pT⟩⟩.
+
+**Short-range part (resonance decays).** The toy, `/private/tmp/claude-503/s/523959820128/scratchpad/pairest/{toy.py,est.py}`, works as follows:
+- Parents are emitted independently from a boost-invariant blast wave (T, β_s chosen per centrality).
+- The decays are ρ⁰ → π⁺π⁻, ω → π⁺π⁻π⁰, η → π⁺π⁻π⁰(γ), K*⁰ → K⁺π⁻, φ → K⁺K⁻ and Δ → pπ.
+- Yields are about 0.06 accepted daughter pairs per accepted particle.
+- The correlation comes only from same-parent pairs. The toy computes 2Σ(pT,a − μ)(pT,b − μ)/N² over all pairs, and 4Σ(…)/N² over cross-half pairs.
+- These are expressed as fractions R_all and R_x of the measured C = y²⟨⟨pT⟩⟩², where y is the HEPData value at the matching ⟨dNch/dη⟩ and N = 1.6·x.
+
+Same-half decay pairs are nearly collinear and come from fast parents, so they correlate positively. Pairs split across η = 0 come from slow parents and correlate negatively. As a result R_x < 0 < R_all.
+
+| Class (HEPData x, y) | R_all | R_x | √(C_all/C_x) − 1 |
+|---|---|---|---|
+| 0–5% (1863, 0.0100) | +1.7% (+3.0 to +3.3%) | −0.9% (−0.1 to −1.1%) | +1.3% (+1.6 to +2.7%) |
+| 30–40% (476, 0.0216) | +0.1% (+0.7 to +1.0%) | −0.9% (−0.6 to −1.7%) | +0.5% (+0.8 to +1.4%) |
+| 60–70% (129, 0.0363) | −0.3% (+0.3 to −0.7%) | −0.8% (−0.6 to −2.2%) | +0.3% (+0.4 to +0.8%) |
+
+The first value in each cell is the baseline. The ranges in brackets cover three variations:
+- harder transverse flow, which raises ⟨pT⟩ from 0.54 to 0.60 GeV in central;
+- doubled resonance yields, standing in for the omitted higher resonances;
+- the HEPData x taken as an all-pT density.
+
+**Result for the data definition.** With full-strength short-range correlations, as in a real event, the cross-half estimator gives a √C/⟨⟨pT⟩⟩ that is lower by about:
+- 1–3% in central collisions;
+- 0.5–1.5% at 30–40%;
+- 0.3–0.8% at 60–70%.
+
+Adding the long-range part (≲ 0.3%) gives a total of ≲ 3% in central collisions. This is comparable to or below the 2.2–3.8% data systematic.
+
+**Result for the model as run.** Each hydro event pools N_ev oversamples, so same-oversample short-range pairs enter both estimators with weight 1/N_ev. The model's cross-half value is therefore L + C_x^short/N_ev, while ALICE measures L + C_all^short.
+
+- **Against the data:** the model is low by about √(1 − R_all) − 1 when N_ev ≫ 1, which is −1 to −2% in central collisions and ≲ 0.5% elsewhere.
+- **Switching the model to all pairs:** this would change it by only about (R_all − R_x)/N_ev on C. In central collisions, where N_ev ≈ 3 for 10⁵ sampled hadrons, that is about 0.4% on √C/⟨⟨pT⟩⟩. It is negligible in peripheral collisions, where N_ev is large.
+
+The oversample dilution is therefore the larger of the two model effects. Both are within the data systematic.
+
+**Not included:**
+- Bose–Einstein (HBT) correlations of identical pions at small Δη and Δp. These add a positive same-half contribution in the data, and the afterburner does not produce them.
+- Local charge and momentum conservation.
+- Minijet fragments below 2 GeV.
+- Higher-mass resonance chains beyond the doubled-yield variation.
+
+Each of these mainly raises the same-half (all-pairs) correlator, so the numbers above are lower bounds on the difference between the estimators.
