@@ -31,56 +31,88 @@ def computeJKMeanandErr(dataArr):
     return dataMean, dataErr
 
 
-def calculate_vneta(etaArr, dataArr, dataRef, etaRef, nOrder,
+def window_weights(etaArr, etaWindow):
+    """
+        fraction of each eta bin (centred at etaArr, width deta) that lies
+        inside etaWindow = [etaMin, etaMax]
+    """
+    dEta = etaArr[1] - etaArr[0]
+    if (etaWindow[0] < etaArr[0] - dEta/2.
+            or etaWindow[1] > etaArr[-1] + dEta/2.):
+        print(f"The eta window {etaWindow} is outside the eta grid")
+        exit(1)
+    low = np.maximum(etaArr - dEta/2., etaWindow[0])
+    high = np.minimum(etaArr + dEta/2., etaWindow[1])
+    return np.clip(high - low, 0., None)/dEta
+
+
+def window_sums(etaArr, dataArr, nOrder, etaWindow):
+    """
+        sum the eta bins of an eta window for every event
+
+        returns the flow vector Q_n and the particle number pooled over
+        the oversamples, and the mean particle number per oversample
+    """
+    weights = window_weights(etaArr, etaWindow)
+    dEta = etaArr[1] - etaArr[0]
+    Qn = np.sum(dataArr[:, nOrder + 1, :]*dataArr[:, -1, :]*weights, axis=1)
+    totalN = np.sum(np.real(dataArr[:, -1, :])*weights, axis=1)
+    n = np.sum(np.real(dataArr[:, 0, :])*dEta*weights, axis=1)
+    return Qn, totalN, n
+
+
+def two_particle_correlator(Qn1, totalN1, n1, Qn2, totalN2, n2):
+    """
+        per-event two-particle correlator between two eta regions that do
+        not overlap, and its event weight
+
+        The correlator uses the flow vectors pooled over the oversamples.
+        The event weight is the number of pairs per oversample, n1*n2, as in
+        the ALICE pair-weighted average, so events with more oversamples do
+        not get a larger weight.
+    """
+    pairs = totalN1*totalN2
+    good = pairs > 0.
+    correlator = np.divide(np.real(Qn1*np.conj(Qn2)),
+                           pairs,
+                           out=np.zeros(np.shape(pairs)),
+                           where=good)
+    weight = np.where(good, n1*n2, 0.)
+    return correlator, weight
+
+
+def calculate_vneta(etaArr, dataArr, etaRefNeg, etaRefPos, nOrder,
                     outputFileName: str) -> None:
     """
-        this function calculates the rapidity distribution of Vn
-        v_n =  <Q_n(eta) (Q_n^Ref)*>/sqrt(Q_n^Ref * (Q_n^Ref)*)
+        this function calculates the pseudorapidity dependence of v_n{2}
+        (arXiv:2307.11116, Eq. 1)
 
-        dataArr = [Nch, <pT>, Vn, totalN]
+            v_n(eta) = <<2'>>/sqrt(<<2>>)
+
+        The particles of interest at eta >= 0 are correlated with the
+        reference region etaRefNeg, and those at eta < 0 with etaRefPos.
+        <<2>> correlates the two reference regions. The reference regions
+        may be asymmetric, as the FMD regions A and D in the paper.
+
+        dataArr = [dN/deta, <pT>, Vn, dET/deta, totalN]
     """
-    nev, nQn, nEta = dataArr.shape
-    nQn = nQn - 3
+    nev, _, nEta = dataArr.shape
 
-    etaRefMin = etaRef[0]
-    etaRefMax = etaRef[1]
-    etaRef1Interp = np.linspace(etaRefMin, etaRefMax, 16)
-    etaRef2Interp = np.linspace(-etaRefMax, -etaRefMin, 16)
-    QnRef1 = []
-    QnRef2 = []
-    dNRef1 = []
-    dNRef2 = []
-    for iev in range(nev):
-        Qn1_interp = np.interp(etaRef1Interp, etaArr,
-                               dataRef[iev, -1, :]*dataRef[iev, nOrder + 1, :])
-        Qn2_interp = np.interp(etaRef2Interp, etaArr,
-                               dataRef[iev, -1, :]*dataRef[iev, nOrder + 1, :])
-        Q01_interp = np.interp(etaRef1Interp, etaArr, dataRef[iev, -1, :])
-        Q02_interp = np.interp(etaRef2Interp, etaArr, dataRef[iev, -1, :])
-        QnRef1.append(np.sum(Qn1_interp))
-        QnRef2.append(np.sum(Qn2_interp))
-        dNRef1.append(np.sum(Q01_interp))
-        dNRef2.append(np.sum(Q02_interp))
-
-    QnRef1 = np.array(QnRef1).reshape((nev, 1))
-    QnRef2 = np.array(QnRef2).reshape((nev, 1))
-    dNRef1 = np.array(dNRef1).reshape((nev, 1))
-    dNRef2 = np.array(dNRef2).reshape((nev, 1))
+    QnNeg, totalNNeg, nNeg = window_sums(etaArr, dataArr, nOrder, etaRefNeg)
+    QnPos, totalNPos, nPos = window_sums(etaArr, dataArr, nOrder, etaRefPos)
 
     Qneta = dataArr[:, nOrder + 1, :]*dataArr[:, -1, :]
-    dNeta = dataArr[:, -1, :]
+    totalNeta = np.real(dataArr[:, -1, :])
+    neta = np.real(dataArr[:, 0, :])*(etaArr[1] - etaArr[0])
 
-    vnNum = np.zeros([nev, nEta])
-    n2Num = np.zeros([nev, nEta])
     posIdx = (etaArr >= 0)
-    vnNum[:, posIdx] = np.real(Qneta[:, posIdx]*np.conj(QnRef2))
-    n2Num[:, posIdx] = np.real(dNeta[:, posIdx]*dNRef2) + 1e-16
-    negIdx = (etaArr < 0)
-    vnNum[:, negIdx] = np.real(Qneta[:, negIdx]*np.conj(QnRef1))
-    n2Num[:, negIdx] = np.real(dNeta[:, negIdx]*dNRef1) + 1e-16
-
-    vnDen = np.real(QnRef1*np.conj(QnRef2))
-    n2Den = np.real(dNRef1*dNRef2) + 1e-16
+    QnRef = np.where(posIdx, QnNeg[:, None], QnPos[:, None])
+    totalNRef = np.where(posIdx, totalNNeg[:, None], totalNPos[:, None])
+    nRef = np.where(posIdx, nNeg[:, None], nPos[:, None])
+    c2p, w2p = two_particle_correlator(Qneta, totalNeta, neta, QnRef, totalNRef,
+                                       nRef)
+    c2, w2 = two_particle_correlator(QnPos, totalNPos, nPos, QnNeg, totalNNeg,
+                                     nNeg)
 
     # calcualte observables with Jackknife resampling method
     vnEta_array = np.zeros([nev, nEta])
@@ -89,11 +121,11 @@ def calculate_vneta(etaArr, dataArr, dataRef, etaRef, nOrder,
         array_idx[iev] = False
         array_idx = np.array(array_idx)
 
-        # average weighted by number of particle pairs
-        vnEta_array[iev, :] = (
-            (np.mean(vnNum[array_idx, :], axis=0)
-             /np.mean(n2Num[array_idx, :], axis=0))/(np.sqrt(
-                 np.mean(vnDen[array_idx])/np.mean(n2Den[array_idx]) + 1e-16)))
+        # averages weighted by the number of particle pairs per oversample
+        num = (np.sum(w2p[array_idx]*c2p[array_idx], axis=0)
+               /np.sum(w2p[array_idx], axis=0))
+        den = np.sum(w2[array_idx]*c2[array_idx])/np.sum(w2[array_idx])
+        vnEta_array[iev, :] = num/np.sqrt(den)
 
     vnMean, vnErr = computeJKMeanandErr(vnEta_array)
 
@@ -162,15 +194,17 @@ for icen in range(len(centralityCutList) - 1):
 
     QnArrEta = np.array(QnArrEta)
 
-    calculate_vneta(etaArr, QnArrEta, QnArrEta, [0.8, 1], 2,
-                    f"ALICE_v2eta_0p8_2p6_C{cenLabel}.txt")
-    calculate_vneta(etaArr, QnArrEta, QnArrEta, [0.8, 1], 3,
-                    f"ALICE_v3eta_0p8_2p6_C{cenLabel}.txt")
-    calculate_vneta(etaArr, QnArrEta, QnArrEta, [2, 3.5], 2,
-                    f"ALICE_v2eta_2_3p8_C{cenLabel}.txt")
-    calculate_vneta(etaArr, QnArrEta, QnArrEta, [2, 3.5], 3,
-                    f"ALICE_v3eta_2_3p8_C{cenLabel}.txt")
-    calculate_vneta(etaArr, QnArrEta, QnArrEta, [0.2, 1], 2,
-                    f"ALICE_v2eta_forward_2_C{cenLabel}.txt")
-    calculate_vneta(etaArr, QnArrEta, QnArrEta, [0.2, 1], 3,
-                    f"ALICE_v3eta_forward_2_C{cenLabel}.txt")
+    # mid-rapidity reference: TPC 0.8 < |eta| < 1.0
+    # (|Delta eta| > 0.8 at mid-rapidity, > 2.6 forward)
+    for n in [2, 3]:
+        calculate_vneta(etaArr, QnArrEta, [-1.0, -0.8], [0.8, 1.0], n,
+                        f"ALICE_v{n}eta_0p8_2p6_C{cenLabel}.txt")
+    # forward reference: FMD regions A (-3.5 < eta < -1.8) and
+    # D (1.8 < eta < 5.0) (|Delta eta| > 2.0 at mid-rapidity, > 3.8 forward)
+    for n in [2, 3]:
+        calculate_vneta(etaArr, QnArrEta, [-3.5, -1.8], [1.8, 5.0], n,
+                        f"ALICE_v{n}eta_2_3p8_C{cenLabel}.txt")
+    # TPC reference 0.2 < |eta| < 1.0 (|Delta eta| > 2 for forward eta)
+    for n in [2, 3]:
+        calculate_vneta(etaArr, QnArrEta, [-1.0, -0.2], [0.2, 1.0], n,
+                        f"ALICE_v{n}eta_forward_2_C{cenLabel}.txt")

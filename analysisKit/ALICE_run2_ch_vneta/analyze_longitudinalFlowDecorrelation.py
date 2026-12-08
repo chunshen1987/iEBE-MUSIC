@@ -31,41 +31,101 @@ def computeJKMeanandErr(dataArr):
     return dataMean, dataErr
 
 
+def window_weights(etaArr, etaWindow):
+    """
+        fraction of each eta bin (centred at etaArr, width deta) that lies
+        inside etaWindow = [etaMin, etaMax]
+    """
+    dEta = etaArr[1] - etaArr[0]
+    if (etaWindow[0] < etaArr[0] - dEta/2.
+            or etaWindow[1] > etaArr[-1] + dEta/2.):
+        print(f"The eta window {etaWindow} is outside the eta grid")
+        exit(1)
+    low = np.maximum(etaArr - dEta/2., etaWindow[0])
+    high = np.minimum(etaArr + dEta/2., etaWindow[1])
+    return np.clip(high - low, 0., None)/dEta
+
+
+def window_sums(etaArr, dataArr, nOrder, etaWindow):
+    """
+        sum the eta bins of an eta window for every event
+
+        returns the flow vector Q_n and the particle number pooled over
+        the oversamples, and the mean particle number per oversample
+    """
+    weights = window_weights(etaArr, etaWindow)
+    dEta = etaArr[1] - etaArr[0]
+    Qn = np.sum(dataArr[:, nOrder + 1, :]*dataArr[:, -1, :]*weights, axis=1)
+    totalN = np.sum(np.real(dataArr[:, -1, :])*weights, axis=1)
+    n = np.sum(np.real(dataArr[:, 0, :])*dEta*weights, axis=1)
+    return Qn, totalN, n
+
+
+def two_particle_correlator(Qn1, totalN1, n1, Qn2, totalN2, n2):
+    """
+        per-event two-particle correlator between two eta regions that do
+        not overlap, and its event weight
+
+        The correlator uses the flow vectors pooled over the oversamples.
+        The event weight is the number of pairs per oversample, n1*n2, as in
+        the ALICE pair-weighted average, so events with more oversamples do
+        not get a larger weight.
+    """
+    pairs = totalN1*totalN2
+    good = pairs > 0.
+    correlator = np.divide(np.real(Qn1*np.conj(Qn2)),
+                           pairs,
+                           out=np.zeros(np.shape(pairs)),
+                           where=good)
+    weight = np.where(good, n1*n2, 0.)
+    return correlator, weight
+
+
 def calculate_rneta(etaArr, dataArr, etaRef, nOrder: int,
                     outputFileName: str) -> None:
     """
         this function calculates the longitudinal decorrelation
-        r_n =  (<Q_n(-eta) Q_n(etaRef)> + < Q_n(eta) Q_n(-etaRef)>)
-              /(<Q_n(-eta) Q_n(-etaRef)> + < Q_n(eta) Q_n(etaRef)>)
+        (arXiv:2307.11116, Eq. 5)
 
-        dataArr = [Nch, <pT>, Vn, totalN]
+        r_n = (<<2'>>(-eta, +etaRef) + <<2'>>(eta, -etaRef))
+              /(<<2'>>(eta, +etaRef) + <<2'>>(-eta, -etaRef))
+
+        with eta >= 0, the reference regions +etaRef = [etaRefMin, etaRefMax]
+        and -etaRef = [-etaRefMax, -etaRefMin], and each <<2'>> the
+        pair-weighted two-particle correlation between the particles of
+        interest and the reference region. The numerator is the
+        opposite-side and the denominator the same-side correlation.
+
+        dataArr = [dN/deta, <pT>, Vn, dET/deta, totalN]
     """
-    nev, nQn, nEta = dataArr.shape
-    nQn = nQn - 3
-    dN = np.real(dataArr[:, -1])
+    nev, _, nEta = dataArr.shape
+    if not np.allclose(etaArr, -etaArr[::-1]):
+        print("The eta grid must be symmetric around eta = 0")
+        exit(1)
 
-    etaRefMin = etaRef[0]
-    etaRefMax = etaRef[1]
-    etaRef1Interp = np.linspace(etaRefMin, etaRefMax, 16)
-    etaRef2Interp = np.linspace(-etaRefMax, -etaRefMin, 16)
-    QnRef1 = []
-    QnRef2 = []
-    for iev in range(nev):
-        Qn1_interp = np.interp(etaRef1Interp, etaArr,
-                               dataArr[iev, -1, :]*dataArr[iev, nOrder + 1, :])
-        Qn2_interp = np.interp(etaRef2Interp, etaArr,
-                               dataArr[iev, -1, :]*dataArr[iev, nOrder + 1, :])
-        Q01_interp = np.interp(etaRef1Interp, etaArr, dataArr[iev, -1, :])
-        Q02_interp = np.interp(etaRef2Interp, etaArr, dataArr[iev, -1, :])
-        QnRef1.append(np.sum(Qn1_interp))
-        QnRef2.append(np.sum(Qn2_interp))
-
-    QnRef1 = np.array(QnRef1).reshape((nev, 1))
-    QnRef2 = np.array(QnRef2).reshape((nev, 1))
+    QnPos, totalNPos, nPos = window_sums(etaArr, dataArr, nOrder,
+                                         [etaRef[0], etaRef[1]])
+    QnNeg, totalNNeg, nNeg = window_sums(etaArr, dataArr, nOrder,
+                                         [-etaRef[1], -etaRef[0]])
 
     Qneta = dataArr[:, nOrder + 1, :]*dataArr[:, -1, :]
-    rnNum = np.real(Qneta[:, ::-1]*np.conj(QnRef1) + Qneta*np.conj(QnRef2))
-    rnDen = np.real(Qneta*np.conj(QnRef1) + Qneta[:, ::-1]*np.conj(QnRef2))
+    totalNeta = np.real(dataArr[:, -1, :])
+    neta = np.real(dataArr[:, 0, :])*(etaArr[1] - etaArr[0])
+
+    def correlate(flip, QnRef, totalNRef, nRef):
+        sl = slice(None, None, -1) if flip else slice(None)
+        return two_particle_correlator(Qneta[:, sl], totalNeta[:, sl],
+                                       neta[:, sl], QnRef[:, None],
+                                       totalNRef[:, None], nRef[:, None])
+
+    # opposite side: (-eta, +etaRef) and (eta, -etaRef)
+    # same side: (eta, +etaRef) and (-eta, -etaRef)
+    terms = {
+        "oppPos": correlate(True, QnPos, totalNPos, nPos),
+        "oppNeg": correlate(False, QnNeg, totalNNeg, nNeg),
+        "samePos": correlate(False, QnPos, totalNPos, nPos),
+        "sameNeg": correlate(True, QnNeg, totalNNeg, nNeg),
+    }
 
     # calcualte observables with Jackknife resampling method
     rn_array = np.zeros([nev, nEta])
@@ -74,8 +134,14 @@ def calculate_rneta(etaArr, dataArr, etaRef, nOrder: int,
         array_idx[iev] = False
         array_idx = np.array(array_idx)
 
-        rn_array[iev, :] = (np.mean(rnNum[array_idx, :], axis=0)
-                            /np.mean(rnDen[array_idx, :], axis=0))
+        # averages weighted by the number of particle pairs per oversample
+        mean = {
+            key: (np.sum(w[array_idx]*c[array_idx], axis=0)
+                  /np.sum(w[array_idx], axis=0)
+                 ) for key, (c, w) in terms.items()
+        }
+        rn_array[iev, :] = ((mean["oppPos"] + mean["oppNeg"])/
+                            (mean["samePos"] + mean["sameNeg"]))
 
     rnMean, rnErr = computeJKMeanandErr(rn_array)
 
