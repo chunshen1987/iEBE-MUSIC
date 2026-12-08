@@ -30,107 +30,141 @@ def computeJKMeanandErr(dataArr):
     return dataMean, dataErr
 
 
-def calculate_vneta_3sub(etaArr, dataArr, dataRef, etaRef1, etaRef2, etaRef3,
-                         etaRef4, nOrder: int, outputFileName: str) -> None:
+def window_weights(etaArr, etaWindow):
     """
-        this function calculates the rapidity distribution of Vn with
-        the 3x2PC method
-        v_n =  sqrt{<Q_n(eta) (Q_n^Ref_1)*><Q_n(eta) (Q_n^Ref_2)*>
-                    /<Q_n^Ref_1 (Q_n^Ref_2)*>}
-
-        dataArr = [Nch, <pT>, Vn, totalN]
+        fraction of each eta bin (centred at etaArr, width deta) that lies
+        inside etaWindow = [etaMin, etaMax]
     """
-    nev, nQn, nEta = dataArr.shape
-    nQn = nQn - 3
+    dEta = etaArr[1] - etaArr[0]
+    if (etaWindow[0] < etaArr[0] - dEta/2.
+            or etaWindow[1] > etaArr[-1] + dEta/2.):
+        print(f"The eta window {etaWindow} is outside the eta grid")
+        exit(1)
+    low = np.maximum(etaArr - dEta/2., etaWindow[0])
+    high = np.minimum(etaArr + dEta/2., etaWindow[1])
+    return np.clip(high - low, 0., None)/dEta
 
-    etaRef1Interp = np.linspace(etaRef1[0], etaRef1[1], 16)
-    etaRef2Interp = np.linspace(etaRef2[0], etaRef2[1], 16)
-    etaRef3Interp = np.linspace(etaRef3[0], etaRef3[1], 16)
-    etaRef4Interp = np.linspace(etaRef4[0], etaRef4[1], 16)
-    QnRef1 = []
-    dNRef1 = []
-    QnRef2 = []
-    dNRef2 = []
-    QnRef3 = []
-    dNRef3 = []
-    QnRef4 = []
-    dNRef4 = []
-    for iev in range(nev):
-        Qn1_interp = np.interp(etaRef1Interp, etaArr,
-                               dataRef[iev, -1, :]*dataRef[iev, nOrder + 1, :])
-        QnRef1.append(np.sum(Qn1_interp))
-        Q01_interp = np.interp(etaRef1Interp, etaArr, dataRef[iev, -1, :])
-        dNRef1.append(np.sum(Q01_interp))
-        Qn2_interp = np.interp(etaRef2Interp, etaArr,
-                               dataRef[iev, -1, :]*dataRef[iev, nOrder + 1, :])
-        QnRef2.append(np.sum(Qn2_interp))
-        Q02_interp = np.interp(etaRef2Interp, etaArr, dataRef[iev, -1, :])
-        dNRef2.append(np.sum(Q02_interp))
-        Qn3_interp = np.interp(etaRef3Interp, etaArr,
-                               dataRef[iev, -1, :]*dataRef[iev, nOrder + 1, :])
-        QnRef3.append(np.sum(Qn3_interp))
-        Q03_interp = np.interp(etaRef3Interp, etaArr, dataRef[iev, -1, :])
-        dNRef3.append(np.sum(Q03_interp))
-        Qn4_interp = np.interp(etaRef4Interp, etaArr,
-                               dataRef[iev, -1, :]*dataRef[iev, nOrder + 1, :])
-        QnRef4.append(np.sum(Qn4_interp))
-        Q04_interp = np.interp(etaRef4Interp, etaArr, dataRef[iev, -1, :])
-        dNRef4.append(np.sum(Q04_interp))
 
-    QnRef1 = np.array(QnRef1).reshape((nev, 1))
-    QnRef2 = np.array(QnRef2).reshape((nev, 1))
-    QnRef3 = np.array(QnRef3).reshape((nev, 1))
-    QnRef4 = np.array(QnRef4).reshape((nev, 1))
-    dNRef1 = np.array(dNRef1).reshape((nev, 1))
-    dNRef2 = np.array(dNRef2).reshape((nev, 1))
-    dNRef3 = np.array(dNRef3).reshape((nev, 1))
-    dNRef4 = np.array(dNRef4).reshape((nev, 1))
+def window_sums(etaArr, dataArr, nOrder, etaWindow):
+    """
+        sum the eta bins of an eta window for every event
+
+        returns the flow vector Q_n and the particle number pooled over
+        the oversamples, and the mean particle number per oversample
+    """
+    weights = window_weights(etaArr, etaWindow)
+    dEta = etaArr[1] - etaArr[0]
+    Qn = np.sum(dataArr[:, nOrder + 1, :]*dataArr[:, -1, :]*weights, axis=1)
+    totalN = np.sum(np.real(dataArr[:, -1, :])*weights, axis=1)
+    n = np.sum(np.real(dataArr[:, 0, :])*dEta*weights, axis=1)
+    return Qn, totalN, n
+
+
+def two_particle_correlator(Qn1, totalN1, n1, Qn2, totalN2, n2):
+    """
+        per-event two-particle correlator between two eta regions that do
+        not overlap, and its event weight
+
+        The correlator uses the flow vectors pooled over the oversamples.
+        The event weight is the number of pairs per oversample, n1*n2, as in
+        the ALICE pair-weighted average, so events with more oversamples do
+        not get a larger weight.
+    """
+    pairs = totalN1*totalN2
+    good = pairs > 0.
+    correlator = np.divide(np.real(Qn1*np.conj(Qn2)),
+                           pairs,
+                           out=np.zeros(np.shape(pairs)),
+                           where=good)
+    weight = np.where(good, n1*n2, 0.)
+    return correlator, weight
+
+
+def calculate_vneta_3sub(etaArr, dataArr, etaRef1, etaRef2, etaRef3, etaRef4,
+                         nOrder: int, outputFileName: str) -> None:
+    """
+        this function calculates the pseudorapidity dependence of v_n with
+        the 3x2PC method (arXiv:2308.16590, Eq. 5)
+
+            v_n(eta) = sqrt(V_nn(eta, A) V_nn(eta, B) / V_nn(A, B))
+
+        Each V_nn is a two-particle correlator averaged over events with the
+        number of particle pairs per oversample as weight.
+
+        The model has p as the projectile (+z) and Pb as the target (-z), and
+        the toolkit boosts it to the ALICE laboratory frame
+        (rapidity_shift = +0.465), so Pb goes toward negative eta. The
+        reference windows below are the ALICE windows with eta -> -eta, and the
+        output is written with eta -> -eta, in the ALICE convention (Pb-going
+        direction at positive eta).
+
+        dataArr = [dN/deta, <pT>, Vn, dET/deta, totalN]
+    """
+    nev, _, nEta = dataArr.shape
+
+    refs = {
+        i: window_sums(etaArr, dataArr, nOrder, window)
+        for i, window in enumerate([etaRef1, etaRef2, etaRef3, etaRef4], 1)
+    }
 
     Qneta = dataArr[:, nOrder + 1, :]*dataArr[:, -1, :]
-    dNeta = np.real(dataArr[:, -1, :])
+    totalNeta = np.real(dataArr[:, -1, :])
+    neta = np.real(dataArr[:, 0, :])*(etaArr[1] - etaArr[0])
 
-    QnRef = {1: QnRef1, 2: QnRef2, 3: QnRef3, 4: QnRef4}
-    dNRef = {1: dNRef1, 2: dNRef2, 3: dNRef3, 4: dNRef4}
-    # (POI eta range, reference A, reference B) with gaps to both references
+    # (POI eta range, reference A, reference B), in model coordinates
     etaRegions = [
         (np.abs(etaArr) < 1.5, 3, 4),
         (etaArr < -1.5, 2, 4),
         (etaArr > 1.5, 1, 3),
     ]
+    terms = []
+    for poiIdx, refA, refB in etaRegions:
+        QA, NA, nA = refs[refA]
+        QB, NB, nB = refs[refB]
+        cA, wA = two_particle_correlator(Qneta[:, poiIdx], totalNeta[:, poiIdx],
+                                         neta[:, poiIdx], QA[:, None],
+                                         NA[:, None], nA[:, None])
+        cB, wB = two_particle_correlator(Qneta[:, poiIdx], totalNeta[:, poiIdx],
+                                         neta[:, poiIdx], QB[:, None],
+                                         NB[:, None], nB[:, None])
+        cAB, wAB = two_particle_correlator(QA, NA, nA, QB, NB, nB)
+        terms.append((poiIdx, cA, wA, cB, wB, cAB, wAB))
+
+    def weighted_mean(c, w, idx):
+        return np.sum(w[idx]*c[idx], axis=0)/np.sum(w[idx], axis=0)
 
     # calcualte observables with Jackknife resampling method
-    # v_n^2(eta) = <<2>>_{eta,A} <<2>>_{eta,B} / <<2>>_{A,B}, each <<2>>
-    # averaged over events with the number of particle pairs as weight
-    vnEta_array = np.zeros([nev, nEta])
+    vn2Eta_array = np.zeros([nev, nEta])
     for iev in range(nev):
         array_idx = [True]*nev
         array_idx[iev] = False
         array_idx = np.array(array_idx)
 
-        for poiIdx, refA, refB in etaRegions:
-            QnPOI = Qneta[array_idx][:, poiIdx]
-            dNPOI = dNeta[array_idx][:, poiIdx]
-            QA = QnRef[refA][array_idx]
-            QB = QnRef[refB][array_idx]
-            NA = np.real(dNRef[refA][array_idx])
-            NB = np.real(dNRef[refB][array_idx])
-            corrA = (np.mean(np.real(QnPOI*np.conj(QA)), axis=0)
-                     /np.mean(dNPOI*NA, axis=0))
-            corrB = (np.mean(np.real(QnPOI*np.conj(QB)), axis=0)
-                     /np.mean(dNPOI*NB, axis=0))
-            corrAB = np.mean(np.real(QA*np.conj(QB)))/np.mean(NA*NB)
-            vnEta_array[iev, poiIdx] = np.sqrt(corrA*corrB/corrAB)
-    vnEta_array = np.nan_to_num(vnEta_array)
+        for poiIdx, cA, wA, cB, wB, cAB, wAB in terms:
+            vn2Eta_array[iev, poiIdx] = (weighted_mean(cA, wA, array_idx)
+                                         *weighted_mean(cB, wB, array_idx)
+                                         /weighted_mean(cAB, wAB, array_idx))
+    # a negative v_n^2 is written as -sqrt(|v_n^2|)
+    vnEta_array = np.sign(vn2Eta_array)*np.sqrt(np.abs(vn2Eta_array))
     vnMean, vnErr = computeJKMeanandErr(vnEta_array)
+    if np.any(vnMean < 0):
+        print(f"Warning: negative v_n^2 at {np.sum(vnMean < 0)} eta points "
+              + f"in {outputFileName}; written as -sqrt(|v_n^2|)")
+
+    # write in the ALICE convention: eta -> -eta, eta ascending
+    etaOut = 0. - etaArr[::-1]  # 0. - x avoids writing -0.000
+    vnMean = vnMean[::-1]
+    vnErr = vnErr[::-1]
 
     if outputFileName in written_files:
         f = open(outputFileName, 'a')
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# eta  v_n(eta)  v_n(eta)_err\n")
+        f.write("# eta_lab (ALICE convention: Pb-going direction at eta > 0)  "
+                "v_n(eta)  v_n(eta)_err\n")
     for ieta in range(nEta):
-        f.write("{:.3f}  {:.5e}  {:.5e}\n".format(etaArr[ieta], vnMean[ieta],
+        f.write("{:.3f}  {:.5e}  {:.5e}\n".format(etaOut[ieta], vnMean[ieta],
                                                   vnErr[ieta]))
     f.close()
 
@@ -187,6 +221,10 @@ for icen in range(len(centralityCutList) - 1):
 
     QnArrEta = np.array(QnArrEta)
 
-    calculate_vneta_3sub(etaArr, QnArrEta, QnArrEta, [-0.4, 0], [0, 0.4],
-                         [-3.1, -2.9], [2.9, 3.1], 2,
-                         f"ALICE_v2eta_3sub_C{cenLabel}.txt")
+    # ALICE references (Pb-going at +eta): mid-rapidity POI with
+    # (-3.1, -2.9) and (2.9, 3.1); eta > 1.7 with (-0.4, 0) and (-3.1, -2.9);
+    # eta < -1.7 with (0, 0.4) and (2.9, 3.1). In model coordinates (eta ->
+    # -eta) these are refs 3 and 4, refs 2 and 4 (eta < -1.5), and refs 1 and 3
+    # (eta > 1.5).
+    calculate_vneta_3sub(etaArr, QnArrEta, [-0.4, 0], [0, 0.4], [-3.1, -2.9],
+                         [2.9, 3.1], 2, f"ALICE_v2eta_3sub_C{cenLabel}.txt")

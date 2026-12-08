@@ -128,7 +128,7 @@ for icen in range(len(centralityCutList) - 1):
     # the Pb-going direction as positive eta_lab, so flip eta -> -eta (and
     # reverse the arrays to keep eta ascending) to write the results in the
     # ALICE convention.
-    etaArr = -etaArr[::-1]
+    etaArr = 0. - etaArr[::-1]  # 0. - x avoids writing -0.000
     dNdetaArr = dNdetaArr[:, ::-1]
     dETdetaArr = dETdetaArr[:, ::-1]
 
