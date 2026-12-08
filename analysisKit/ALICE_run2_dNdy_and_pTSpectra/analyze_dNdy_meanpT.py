@@ -24,6 +24,19 @@ def jackknife_mean_err(sample_array):
     return sample_mean, sample_err
 
 
+def ratio_of_means(num_array, den_array):
+    """
+        R = <num>/<den> over events (axis 0), with the delta-method
+        statistical error var(R) = var(num - R*den)/(nev*<den>^2).
+    """
+    nev = len(den_array)
+    den_mean = np.mean(den_array, axis=0)
+    ratio = np.mean(num_array, axis=0)/den_mean
+    ratio_err = (np.std(num_array - ratio*den_array, axis=0)/
+                 (np.sqrt(nev)*np.abs(den_mean)))
+    return ratio, ratio_err
+
+
 def help_message():
     print("Usage: {0} database_file".format(sys.argv[0]))
     exit(0)
@@ -38,6 +51,15 @@ centralityCutList = Reg_centrality_cut_list
 # centralityCutList = [0, 1, 2, 3, 4, 6, 8, 10, 15, 20, 30, 40, 50, 60,
 #                      70, 80, 90, 100]
 dNcutList = []  # pre-defined Nch cut if simulation is not minimum bias
+
+# antiparticle-to-particle yield ratios, ALICE arXiv:2311.13332: |y| < 0.5,
+# the ratio of the yields in the pT range where ALICE averages the
+# pT-differential ratio, in the ALICE centrality classes
+ratioCentralityCutList = [0., 5., 10., 30., 50., 90.]
+ratioList = [  # (label, antiparticle, particle, pT_min, pT_max [GeV])
+    ('pi-/pi+', 'pi-', 'pi+', 0.7, 1.6),
+    ('pbar/p', 'pbar', 'p', 0.5, 3.0),
+]
 
 
 def calculate_pid_dN(dN_data_array, outputFilename, cenLabel):
@@ -84,14 +106,16 @@ def calculate_ET(ET_data_array, outputFilename, cenLabel):
     return
 
 
-def calculate_pid_meanpT(pT_data_array, outputFilename, cenLabel):
+def calculate_pid_meanpT(pT_data_array, dN_data_array, outputFilename,
+                         cenLabel):
     """
-        This function computes the averaged value of the identified particle
-        mean pT for different centralities.
+        This function computes the identified particle mean pT for
+        different centralities. As in the experiments, <pT> is that of the
+        centrality-class spectrum, i.e. the per-event <pT> weighted by the
+        per-event yield: sum_i N_i <pT>_i / sum_i N_i.
     """
-    nev = len(pT_data_array[:, 0])
-    meanpT_mean = np.mean(pT_data_array, axis=0)
-    meanpT_err = np.std(pT_data_array, axis=0)/np.sqrt(nev)
+    meanpT_mean, meanpT_err = ratio_of_means(dN_data_array*pT_data_array,
+                                             dN_data_array)
 
     if outputFilename in written_files:
         f = open(outputFilename, 'a')
@@ -106,6 +130,74 @@ def calculate_pid_meanpT(pT_data_array, outputFilename, cenLabel):
     f.write("\n")
     f.close()
     return
+
+
+def pT_window_weights(pTArr, pT_min, pT_max):
+    """
+        Fraction of each pT bin of the toolkit grid (bin centres pTArr,
+        uniform width) that lies inside [pT_min, pT_max).
+    """
+    dpT = pTArr[1] - pTArr[0]
+    edges_low = pTArr - dpT/2.
+    edges_high = pTArr + dpT/2.
+    if pT_min < edges_low[0] - 1e-6 or pT_max > edges_high[-1] + 1e-6:
+        print(f"Error: the pT window [{pT_min}, {pT_max}) is outside the "
+              + f"spectra grid [{edges_low[0]:.3f}, {edges_high[-1]:.3f}]")
+        exit(1)
+    overlap = (np.minimum(edges_high, pT_max) - np.maximum(edges_low, pT_min))
+    return np.clip(overlap, 0., None)/dpT
+
+
+def calculate_pid_ratios(data, event_list, pTArr, outputFilename, cenLabel):
+    """
+        This function computes the antiparticle-to-particle yield ratios
+        listed in ratioList: the ratio of the centrality-class yields in
+        the given pT window, sum_i N_i(anti)/sum_i N_i(particle).
+        The per-event dN/(2pi pT dpT dy) are converted to bin yields with
+        the bin-centre pT; the bin width and 2pi cancel in the ratio.
+    """
+    results = []
+    for _, anti, part, pT_min, pT_max in ratioList:
+        weights = pT_window_weights(pTArr, pT_min, pT_max)*pTArr
+        N_anti = np.array([
+            np.sum(np.real(data[ev][f'{anti}_pTArr'][0, :])*weights)
+            for ev in event_list
+        ])
+        N_part = np.array([
+            np.sum(np.real(data[ev][f'{part}_pTArr'][0, :])*weights)
+            for ev in event_list
+        ])
+        results += list(ratio_of_means(N_anti, N_part))
+
+    if outputFilename in written_files:
+        f = open(outputFilename, 'a')
+    else:
+        f = open(outputFilename, 'w')
+        written_files.add(outputFilename)
+        f.write("# |y| < 0.5; ratio of yields in the pT window (GeV): "
+                + ", ".join(f"{r[0]} {r[3]}-{r[4]}" for r in ratioList) + "\n")
+        f.write("# cen_low  cen_high  "
+                + "  ".join(f"{r[0]}  {r[0]}_err" for r in ratioList) + "\n")
+    f.write(f"{cenLabel[0]:.1f}  {cenLabel[1]:.1f}")
+    for res in results:
+        f.write(f"  {res:.6e}")
+    f.write("\n")
+    f.close()
+    return
+
+
+def select_events(dNdyDict, dNdyList, cen_low, cen_high):
+    """
+        Return the events in the centrality class [cen_low, cen_high] (%),
+        defined by percentiles of the forward multiplicity.
+    """
+    dN_dy_cut_high = dNdyList[int(len(dNdyList)*cen_low/100.)]
+    dN_dy_cut_low = dNdyList[min(
+        len(dNdyList) - 1, int(len(dNdyList)*cen_high/100.))]
+    return [
+        event_name for event_name, Nch in dNdyDict.items()
+        if dN_dy_cut_low < Nch <= dN_dy_cut_high
+    ]
 
 
 def calculateSymmetricCumulant2sub(vn_data_array1, vn_data_array2,
@@ -1022,5 +1114,24 @@ for icen in range(len(centralityCutList) - 1):
     ETArr = np.array(ETArr)
 
     calculate_pid_dN(piddNArr, "pid_dN.dat", cenLabel)
-    calculate_pid_meanpT(pidmeanpTArr, "pid_meanpT.dat", cenLabel)
+    calculate_pid_meanpT(pidmeanpTArr, np.real(piddNArr), "pid_meanpT.dat",
+                         cenLabel)
     calculate_ET(ETArr, "ET.dat", cenLabel)
+
+# antiparticle-to-particle yield ratios in the ALICE centrality classes
+if 'pTArr' not in data['global']:
+    print("Warning: no pT-differential spectra in the database; "
+          + "skip the antiparticle-to-particle ratios")
+else:
+    pTArr = np.real(np.array(data['global']['pTArr']))
+    for icen in range(len(ratioCentralityCutList) - 1):
+        cen_low = ratioCentralityCutList[icen]
+        cen_high = ratioCentralityCutList[icen + 1]
+        selected_events_list = select_events(dNdyDict, dNdyList, cen_low,
+                                             cen_high)
+        if len(selected_events_list) == 0:
+            continue
+        print("ratios {}%-{}% nev = {}...".format(cen_low, cen_high,
+                                                  len(selected_events_list)))
+        calculate_pid_ratios(data, selected_events_list, pTArr,
+                             "pid_ratios.dat", (cen_low, cen_high))

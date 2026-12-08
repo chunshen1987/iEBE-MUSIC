@@ -24,6 +24,19 @@ def jackknife_mean_err(sample_array):
     return sample_mean, sample_err
 
 
+def ratio_of_means(num_array, den_array):
+    """
+        R = <num>/<den> over events (axis 0), with the delta-method
+        statistical error var(R) = var(num - R*den)/(nev*<den>^2).
+    """
+    nev = len(den_array)
+    den_mean = np.mean(den_array, axis=0)
+    ratio = np.mean(num_array, axis=0)/den_mean
+    ratio_err = (np.std(num_array - ratio*den_array, axis=0)/
+                 (np.sqrt(nev)*np.abs(den_mean)))
+    return ratio, ratio_err
+
+
 def help_message():
     print("Usage: {0} database_file".format(sys.argv[0]))
     exit(0)
@@ -84,14 +97,16 @@ def calculate_ET(ET_data_array, outputFilename, cenLabel):
     return
 
 
-def calculate_pid_meanpT(pT_data_array, outputFilename, cenLabel):
+def calculate_pid_meanpT(pT_data_array, dN_data_array, outputFilename,
+                         cenLabel):
     """
-        This function computes the averaged value of the identified particle
-        mean pT for different centralities.
+        This function computes the identified particle mean pT for
+        different centralities. As in the experiments, <pT> is that of the
+        centrality-class spectrum, i.e. the per-event <pT> weighted by the
+        per-event yield: sum_i N_i <pT>_i / sum_i N_i.
     """
-    nev = len(pT_data_array[:, 0])
-    meanpT_mean = np.mean(pT_data_array, axis=0)
-    meanpT_err = np.std(pT_data_array, axis=0)/np.sqrt(nev)
+    meanpT_mean, meanpT_err = ratio_of_means(dN_data_array*pT_data_array,
+                                             dN_data_array)
 
     if outputFilename in written_files:
         f = open(outputFilename, 'a')
