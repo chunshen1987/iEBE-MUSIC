@@ -280,7 +280,7 @@ kompost_dict = {
     },
 }
 
-# MUSIC: every input parameter of the pinned MUSIC (6cfa020). The entries
+# MUSIC: every input parameter of the pinned MUSIC (7fbf23c). The entries
 # not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
 # does not change a run. Inputs whose MUSIC default follows from another input
 # are left as comments: setting them here would fix that default.

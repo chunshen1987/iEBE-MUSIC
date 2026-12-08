@@ -35,6 +35,26 @@ this note describes the `478ca98` update.
   `emission_emin 0.3` the run continued past freeze-out until
   e < 0.3 GeV/fm³, and the integrated photon yield dropped by 0.4 %.
 
+**Update: MUSIC `7fbf23c` (2026-12-08).** MUSIC is now pinned at
+[`7fbf23c`](https://github.com/MUSIC-fluid/MUSIC/commit/7fbf23cd66736220213ba0724b8ac98fbe8be425),
+the tip of `gpu`, three commits after `6cfa020`. Upstream changes (from the
+MUSIC diff and commit messages, not rerun here):
+
+- `ae632cc` moves the photon package from `d5800d5` to
+  [`3f79b2b`](https://github.com/chunshen1987/photonEmission_hydroInterface/commit/3f79b2bfbb24f79924681be57515c155027bac2f)
+  and updates the archive hash. The NLO QGP dilepton rate is about 5 times
+  faster per cell (618 → 125 µs). Upstream reports that only the NLO Bose
+  factor changes results, by at most 9.3e-16 of a bin yield.
+- `7fbf23c` cuts the peak memory of a CPU run by about a third (2767 →
+  1933 MB for the 3D dynamical example on 120×120×107 cells). Upstream
+  reports all integration-suite outputs byte-identical.
+- `c33e081` adds a report only (`doc/emission_gpu_port_assessment.md`).
+- **Checks.** No MUSIC or photon input names and no output files changed, so
+  `music_dict` and `photon_dict` are unchanged apart from the revision in
+  the `music_dict` header. The commit was fetched by hash from
+  `MUSIC-fluid/MUSIC`. The full suite (`python3 -m pytest tests`, 76 tests) passed. MUSIC
+  `7fbf23c` was not built or run here.
+
 **Update: MUSIC `cde110b`.** MUSIC is now pinned at
 [`cde110b`](https://github.com/MUSIC-fluid/MUSIC/commit/cde110b03c512b92137062a044f7d9e180c58a65),
 one commit after `28103ba`. It only moves the photon package from `2dad007`
