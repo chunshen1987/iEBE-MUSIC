@@ -37,7 +37,8 @@ def calculate_dNdeta(etaArr, dNdetaArr, outputFileName: str) -> None:
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# eta  dN/deta  dN/deta_err\n")
+        f.write("# eta_lab (ALICE convention: Pb-going direction at eta > 0)  "
+                "dN/deta  dN/deta_err\n")
     for ieta in range(len(etaArr)):
         f.write("{:.3f}  {:.5e}  {:.5e}\n".format(etaArr[ieta], dNMean[ieta],
                                                   dNerr[ieta]))
@@ -58,7 +59,8 @@ def calculate_dETdeta(etaArr, dETdetaArr, outputFileName: str) -> None:
     else:
         f = open(outputFileName, 'w')
         written_files.add(outputFileName)
-        f.write("# eta  dET/deta  dET/deta_err\n")
+        f.write("# eta_lab (ALICE convention: Pb-going direction at eta > 0)  "
+                "dET/deta  dET/deta_err\n")
     for ieta in range(len(etaArr)):
         f.write("{:.3f}  {:.5e}  {:.5e}\n".format(etaArr[ieta], dETMean[ieta],
                                                   dETerr[ieta]))
@@ -119,6 +121,16 @@ for icen in range(len(centralityCutList) - 1):
 
     dNdetaArr = np.array(dNdetaArr)
     dETdetaArr = np.array(dETdetaArr)
+
+    # The default p-Pb run has p as the projectile (+z) and Pb as the target
+    # (-z), and the toolkit boosts it to the ALICE laboratory frame
+    # (rapidity_shift = +0.465), so Pb goes toward negative eta. ALICE defines
+    # the Pb-going direction as positive eta_lab, so flip eta -> -eta (and
+    # reverse the arrays to keep eta ascending) to write the results in the
+    # ALICE convention.
+    etaArr = -etaArr[::-1]
+    dNdetaArr = dNdetaArr[:, ::-1]
+    dETdetaArr = dETdetaArr[:, ::-1]
 
     calculate_dNdeta(etaArr, dNdetaArr, f"ALICE_dNdeta_C{cenLabel}.txt")
     calculate_dETdeta(etaArr, dETdetaArr, f"ALICE_dETdeta_C{cenLabel}.txt")
