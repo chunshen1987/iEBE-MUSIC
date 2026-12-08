@@ -37,6 +37,31 @@ def ratio_of_means(num_array, den_array):
     return ratio, ratio_err
 
 
+def reweight_correlator(numerator, pooled_combinations, event_weight):
+    """
+        The Q vectors of an event are summed over all its hadronic
+        oversamples, so the per-event correlator is
+        numerator/pooled_combinations, with the combinations of the pooled
+        multiplicity M = N_ev*n. That multiplicity grows with the number of
+        oversamples N_ev, which can vary from event to event. As event
+        weight, use instead event_weight, built from the multiplicity per
+        oversample n: for a Poisson multiplicity of mean n, the
+        experimental weight M(M-1)...(M-k+1) averages to n^k.
+        Returns (event_weight*correlator, event_weight), so that
+        mean(first)/mean(second) is the weighted average over events.
+    """
+    good = pooled_combinations > 0.
+    shape = np.broadcast_shapes(np.shape(numerator),
+                                np.shape(pooled_combinations))
+    dtype = np.result_type(numerator, np.float64)  # complex numerators too
+    correlator = np.divide(numerator,
+                           pooled_combinations,
+                           out=np.zeros(shape, dtype=dtype),
+                           where=good)
+    weight = np.where(good, event_weight, 0.)
+    return weight*correlator, weight
+
+
 def help_message():
     print("Usage: {0} database_file".format(sys.argv[0]))
     exit(0)
@@ -239,6 +264,16 @@ def calculateSymmetricCumulant2sub(vn_data_array1, vn_data_array2,
                - np.real(Q6_1*np.conj(Q2_2)*np.conj(Q4_2))
                - np.real(Q2_1*Q4_1*np.conj(Q6_2)) + np.real(Q6_1*np.conj(Q6_2)))
 
+    # event weights from the multiplicities per oversample (column 0)
+    n1 = np.real(vn_data_array1[:, 0])
+    n2 = np.real(vn_data_array2[:, 0])
+    Q2_N2, N2_new = reweight_correlator(Q2_N2, N2_weight, n1*n2)
+    Q3_N2, _ = reweight_correlator(Q3_N2, N2_weight, n1*n2)
+    Q4_N2, _ = reweight_correlator(Q4_N2, N2_weight, n1*n2)
+    Q2Q3_N4, N4_new = reweight_correlator(Q2Q3_N4, N4_weight, (n1*n2)**2)
+    Q2Q4_N4, _ = reweight_correlator(Q2Q4_N4, N4_weight, (n1*n2)**2)
+    N2_weight, N4_weight = N2_new, N4_new
+
     # calcualte observables with Jackknife resampling method
     SC32_array = np.zeros(nev)
     SC42_array = np.zeros(nev)
@@ -331,6 +366,16 @@ def calculateNonLinearResponseV2_2sub(vn_data_array1, vn_data_array2,
     N3_weight = dN1*dN2*(dN2 - 1) + dN1*(dN1 - 1)*dN2
     chi_211_num = (Q2_1*np.conj(Q1_2)*np.conj(Q1_2) - Q2_1*np.conj(Q2_2)
                    + Q2_2*np.conj(Q1_1)*np.conj(Q1_1) - Q2_2*np.conj(Q2_1))
+
+    # event weights from the multiplicities per oversample (column 0)
+    n1 = np.real(vn_data_array1[:, 0])
+    n2 = np.real(vn_data_array2[:, 0])
+    Q2_N2, N2_new = reweight_correlator(Q2_N2, N2_weight, n1*n2)
+    Q1_N4, N4_new = reweight_correlator(Q1_N4, N4_weight, (n1*n2)**2)
+    # the 3-particle numerator sums the a|bb and b|aa terms
+    chi_211_num, N3_weight = reweight_correlator(chi_211_num, N3_weight,
+                                                 n1*n2*(n1 + n2))
+    N2_weight, N4_weight = N2_new, N4_new
 
     chi_211_JK = np.zeros(nev)
     v211_JK = np.zeros(nev)
@@ -425,6 +470,16 @@ def calculateNonLinearResponseV3_2sub(vn_data_array1, vn_data_array2,
     chi_312_num = (Q3_1*np.conj(Q1_2)*np.conj(Q2_2) - Q3_1*np.conj(Q3_2)
                    + Q3_2*np.conj(Q1_1)*np.conj(Q2_1) - Q3_2*np.conj(Q3_1))
 
+    # event weights from the multiplicities per oversample (column 0)
+    n1 = np.real(vn_data_array1[:, 0])
+    n2 = np.real(vn_data_array2[:, 0])
+    Q3_N2, N2_new = reweight_correlator(Q3_N2, N2_weight, n1*n2)
+    Q1Q2_N4, N4_new = reweight_correlator(Q1Q2_N4, N4_weight, (n1*n2)**2)
+    # the 3-particle numerator sums the a|bb and b|aa terms
+    chi_312_num, N3_weight = reweight_correlator(chi_312_num, N3_weight,
+                                                 n1*n2*(n1 + n2))
+    N2_weight, N4_weight = N2_new, N4_new
+
     chi_312_JK = np.zeros(nev)
     v312_JK = np.zeros(nev)
     rho312_JK = np.zeros(nev)
@@ -514,6 +569,16 @@ def calculateNonLinearResponseV4_2sub(vn_data_array1, vn_data_array2,
     N3_weight = dN1*dN2*(dN2 - 1) + dN1*(dN1 - 1)*dN2
     chi_422_num = (Q4_1*np.conj(Q2_2)*np.conj(Q2_2) - Q4_1*np.conj(Q4_2)
                    + Q4_2*np.conj(Q2_1)*np.conj(Q2_1) - Q4_2*np.conj(Q4_1))
+
+    # event weights from the multiplicities per oversample (column 0)
+    n1 = np.real(vn_data_array1[:, 0])
+    n2 = np.real(vn_data_array2[:, 0])
+    Q4_N2, N2_new = reweight_correlator(Q4_N2, N2_weight, n1*n2)
+    Q2_N4, N4_new = reweight_correlator(Q2_N4, N4_weight, (n1*n2)**2)
+    # the 3-particle numerator sums the a|bb and b|aa terms
+    chi_422_num, N3_weight = reweight_correlator(chi_422_num, N3_weight,
+                                                 n1*n2*(n1 + n2))
+    N2_weight, N4_weight = N2_new, N4_new
 
     chi_422_JK = np.zeros(nev)
     v422_JK = np.zeros(nev)
@@ -606,6 +671,16 @@ def calculateNonLinearResponseV5_2sub(vn_data_array1, vn_data_array2,
     N3_weight = dN1*dN2*(dN2 - 1) + dN1*(dN1 - 1)*dN2
     chi_523_num = (Q5_1*np.conj(Q2_2)*np.conj(Q3_2) - Q5_1*np.conj(Q5_2)
                    + Q5_2*np.conj(Q2_1)*np.conj(Q3_1) - Q5_2*np.conj(Q5_1))
+
+    # event weights from the multiplicities per oversample (column 0)
+    n1 = np.real(vn_data_array1[:, 0])
+    n2 = np.real(vn_data_array2[:, 0])
+    Q5_N2, N2_new = reweight_correlator(Q5_N2, N2_weight, n1*n2)
+    Q2Q3_N4, N4_new = reweight_correlator(Q2Q3_N4, N4_weight, (n1*n2)**2)
+    # the 3-particle numerator sums the a|bb and b|aa terms
+    chi_523_num, N3_weight = reweight_correlator(chi_523_num, N3_weight,
+                                                 n1*n2*(n1 + n2))
+    N2_weight, N4_weight = N2_new, N4_new
 
     chi_523_JK = np.zeros(nev)
     v523_JK = np.zeros(nev)
@@ -713,6 +788,16 @@ def calculate_vn4_vn6(vn_data_array, outputFileName_vn4, outputFileName42,
             (np.abs(Q6)**2.) - 9.*(dN - 4.)*((np.abs(Q2)**4.) +
                                              (np.abs(Q4)**2.)) + 18.*(dN - 5.)*
             (dN - 2.)*(np.abs(Q2)**2.) - 6.*dN*(dN - 4.)*(dN - 5.))
+
+    # event weights from the multiplicity per oversample (column 0)
+    n = np.real(vn_data_array[:, 0])
+    Q2_N2, w2 = reweight_correlator(Q2_N2, N2_weight, n**2)
+    Q3_N2, _ = reweight_correlator(Q3_N2, N2_weight, n**2)
+    N2_weight = w2
+    Q2_4, w4 = reweight_correlator(Q2_4, N4_weight, n**4)
+    Q3_4, _ = reweight_correlator(Q3_4, N4_weight, n**4)
+    N4_weight = w4
+    Q2_6, N6_weight = reweight_correlator(Q2_6, N6_weight, n**6)
 
     # calcualte observables with Jackknife resampling method
     C2_4_array = np.zeros(nev)
@@ -881,6 +966,16 @@ def calculate_vn4_2sub(vn_data_array1, vn_data_array2, outputFileName_vn4,
              - np.real(Q6_1*np.conj(Q3_2)*np.conj(Q3_2))
              - np.real(Q3_1*Q3_1*np.conj(Q6_2)) + np.real(Q6_1*np.conj(Q6_2)))
 
+    # event weights from the multiplicities per oversample (column 0)
+    n1 = np.real(vn_data_array1[:, 0])
+    n2 = np.real(vn_data_array2[:, 0])
+    Q2_N2, w2 = reweight_correlator(Q2_N2, N2_weight, n1*n2)
+    Q3_N2, _ = reweight_correlator(Q3_N2, N2_weight, n1*n2)
+    N2_weight = w2
+    Q2_N4, w4 = reweight_correlator(Q2_N4, N4_weight, (n1*n2)**2)
+    Q3_N4, _ = reweight_correlator(Q3_N4, N4_weight, (n1*n2)**2)
+    N4_weight = w4
+
     # calcualte observables with Jackknife resampling method
     C2_4_array = np.zeros(nev)
     C3_4_array = np.zeros(nev)
@@ -994,9 +1089,15 @@ def calcualte_vn_2_no_rap_gap(vn_data_array, outputFileName, cenLabel):
     dN = dN.reshape(len(dN), 1)
     Qn_array = dN*vn_data_array[:, 2:-2]
 
-    corr = (Qn_array*np.conj(Qn_array) - dN)/(dN*(dN - 1))
-    vn_2 = np.nan_to_num(np.sqrt(np.real(np.mean(corr, 0))))
-    vn_2_err = np.nan_to_num(np.std(np.real(corr), 0)/np.sqrt(nev)/2./vn_2)
+    # multiplicity-weighted <<2>>: weights n^2 from the multiplicity per
+    # oversample n (see reweight_correlator)
+    n = np.real(vn_data_array[:, 0]).reshape(-1, 1)
+    corr_w, weight = reweight_correlator(
+        np.real(Qn_array*np.conj(Qn_array)) - dN, dN*(dN - 1),
+        np.broadcast_to(n**2, Qn_array.shape))
+    vn2_sq, vn2_sq_err = ratio_of_means(corr_w, weight)
+    vn_2 = np.nan_to_num(np.sqrt(vn2_sq))
+    vn_2_err = np.nan_to_num(vn2_sq_err/2./vn_2)
     dN_mean = np.real(np.mean(vn_data_array[:, 0]))/2.
     dN_err = np.std(vn_data_array[:, 0])/(2.*np.sqrt(nev))
     if outputFileName in written_files:
@@ -1027,9 +1128,18 @@ def calcualte_vn_2_with_gap(vn_data_array_sub1, vn_data_array_sub2,
     Qn_array1 = dN1*vn_data_array_sub1[:, 2:-2]
     Qn_array2 = dN2*vn_data_array_sub2[:, 2:-2]
 
-    corr = (Qn_array1*np.conj(Qn_array2))/(dN1*dN2)
-    vn_2 = np.nan_to_num(np.sqrt(np.real(np.mean(corr, 0))))
-    vn_2_err = np.nan_to_num(np.std(np.real(corr), 0)/np.sqrt(nev)/2./vn_2)
+    # multiplicity-weighted <<2>>_{a|b}, as in the experimental Q-cumulants:
+    # weights n_a*n_b from the multiplicities per oversample (see
+    # reweight_correlator), not equal weights per event
+    n1 = np.real(vn_data_array_sub1[:, 0]).reshape(-1, 1)
+    n2 = np.real(vn_data_array_sub2[:, 0]).reshape(-1, 1)
+    corr_w, weight = reweight_correlator(
+        np.real(Qn_array1*np.conj(Qn_array2)),
+        np.broadcast_to(dN1*dN2, Qn_array1.shape),
+        np.broadcast_to(n1*n2, Qn_array1.shape))
+    vn2_sq, vn2_sq_err = ratio_of_means(corr_w, weight)
+    vn_2 = np.nan_to_num(np.sqrt(vn2_sq))
+    vn_2_err = np.nan_to_num(vn2_sq_err/2./vn_2)
     dN_mean = np.real(
         np.mean(vn_data_array_sub1[:, 0] + vn_data_array_sub2[:, 0]))
     dN_err = (np.std(vn_data_array_sub1[:, 0] + vn_data_array_sub2[:, 0])
