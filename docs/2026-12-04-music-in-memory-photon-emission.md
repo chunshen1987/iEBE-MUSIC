@@ -35,6 +35,35 @@ this note describes the `478ca98` update.
   `emission_emin 0.3` the run continued past freeze-out until
   e < 0.3 GeV/fm³, and the integrated photon yield dropped by 0.4 %.
 
+**Update: MUSIC `e1542f8` (2026-12-10).** MUSIC is now pinned at
+[`e1542f8`](https://github.com/MUSIC-fluid/MUSIC/commit/e1542f812e62883912088b99501a8fcefe4d2000),
+the tip of `gpu`, one commit after `7fbf23c`. It does not touch the photon
+code. Upstream change (from the MUSIC diff, commit message and
+`doc/vacuum_skip.md`, not rerun here):
+
+- With vacuum skipping on, a viscous cell that stayed frozen kept τW^μν and
+  τΠ without the `QuestRevert` regulators that a normally updated cell gets.
+  In a Pb-Pb event with `Initial_profile 9` (Π ≈ 0.2 e in the dilute tail),
+  Π/(e + P) grew past 1, u^τ ran away, and the cell later turned into matter
+  above the freeze-out energy density: 10,000 spurious surface cells with
+  u^μ ~ 1e4 and no message. Frozen cells now get `QuestRevert`,
+  `QuestRevert_qmu` and `QuestRevertResummedTransCoeff` after the first RK
+  stage, on the CPU and in the device kernel.
+- **This reaches default iEBE-MUSIC runs.** `music_dict` sets
+  `vacuumSkipEnergy -1`, so MUSIC uses its beastMode default (1e-8 GeV/fm³
+  at `beastMode 0`, 1e-4 at `beastMode` ≥ 2) and skipping is on. Viscous
+  runs are not bit-identical to `7fbf23c`. Upstream reports that the
+  affected event then matches the run without skipping to 7 digits, and
+  that six other Pb-Pb events change v3 by less than 0.03 %, at no cost in
+  time. Ideal runs (`Viscosity_Flag_Yes_1_No_0 0`) are unchanged.
+- **Checks.** No MUSIC input names or output files changed, so `music_dict`
+  and `photon_dict` are unchanged apart from the revision in the
+  `music_dict` header. The commit was fetched by hash from
+  `MUSIC-fluid/MUSIC` and is on `gpu`. The full suite
+  (`python3 -m pytest tests`) passed. MUSIC `e1542f8` was not built or run
+  here. Events from earlier pins that show surface cells with very large
+  u^μ should be regenerated.
+
 **Update: MUSIC `7fbf23c` (2026-12-08).** MUSIC is now pinned at
 [`7fbf23c`](https://github.com/MUSIC-fluid/MUSIC/commit/7fbf23cd66736220213ba0724b8ac98fbe8be425),
 the tip of `gpu`, three commits after `6cfa020`. Upstream changes (from the

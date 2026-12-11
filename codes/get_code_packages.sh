@@ -29,7 +29,7 @@ get_pinned https://github.com/chunshen1987/KoMPoST \
 
 # download MUSIC (gpu branch)
 get_pinned https://github.com/MUSIC-fluid/MUSIC \
-    7fbf23cd66736220213ba0724b8ac98fbe8be425 MUSIC_code
+    e1542f812e62883912088b99501a8fcefe4d2000 MUSIC_code
 
 # MUSIC's CMake downloads the photonEmission_hydroInterface revision it pins
 # (cmake/PhotonEmission.cmake) when it is built with photon_emission=ON.

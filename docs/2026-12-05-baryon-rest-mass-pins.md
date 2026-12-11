@@ -3,7 +3,7 @@
 Pinned by this note: 3D-Glauber `a8e03f6`, MUSIC `6cfa020` (see the update
 on 2026-12-06 at the end). The sections before it cover the baryon rest
 mass (3D-Glauber `50405a1`, MUSIC `8e7bfa0`). MUSIC has since moved to
-`7fbf23c`, which keeps the charge rest mass inputs; see
+`e1542f8`, which keeps the charge rest mass inputs; see
 [MUSIC in-memory photon emission](2026-12-04-music-in-memory-photon-emission.md).
 
 ## Scope
