@@ -657,6 +657,61 @@ printf "event $count" > music_input
             self.assertEqual(names, ["nQ_etas_distribution_N_72.dat"])
         self.assertFalse(list((self.job / "3dMCGlauber").glob("nQ_*")))
 
+    def test_event_averaged_sources_loop_through_centrality_classes(self):
+        self.write(
+            "3dMCGlauber/input",
+            "seed 5\nevent_averaged_source 1\naveraged_source_nev 25\n"
+            "averaged_source_file avg.dat\n")
+        self.executable(
+            "3dMCGlauber/3dMCGlb.e", """
+echo "$@" >> ../glauber_calls.txt
+printf 'source %s' "$3" > avg.dat
+printf '# event_id Npart\n0 10\n1 12\n' > events_summary.dat
+printf '0.25\n' > rapidity_shift.dat
+""")
+        self.executable(
+            "MUSIC/MUSIChydro", """
+test -s initial/event_averaged_source.dat || exit 9
+printf 'surface' > surface.dat
+printf 'start time' > music_input
+""")
+        # Job 2 of a campaign with two events per job: class 10-20%
+        self.assert_exit(self.submit(first_event=4, n_hydro=2), 0)
+        calls = (self.job/"glauber_calls.txt").read_text().splitlines()
+        self.assertEqual(
+            [call.split()[:2] + call.split()[3:] for call in calls],
+            [["25", "input", "cenMin=10", "cenMax=20"]]*2)
+        self.assertNotEqual(calls[0].split()[2], calls[1].split()[2])
+        for event in (4, 5):
+            folder = self.job/f"EVENT_RESULTS_{event}"
+            with h5py.File(folder/f"spvn_results_{event}.h5") as output:
+                group = output[f"spvn_results_{event}"]
+                self.assertEqual(group.attrs["centrality"], b"10-20")
+                self.assertEqual(group.attrs["centrality_min"], 10)
+                self.assertEqual(group.attrs["centrality_max"], 20)
+                self.assertEqual(group.attrs["n_averaged_events"], 25)
+                self.assertEqual(
+                    group[f"averaged_events_summary_{event}.dat"][:].tolist(),
+                    [[0, 10], [1, 12]])
+            self.assertFalse(
+                (folder/f"event_averaged_source_{event}.dat").exists())
+            self.assertFalse((folder/f"centrality_{event}.dat").exists())
+            # submit() saves the hydro results, and the source with them
+            self.assertTrue((folder/f"hydro_results_{event}/"
+                             f"event_averaged_source_{event}.dat").is_file())
+        self.assertEqual([
+            driver.averaged_source_centrality(10*job, 10) for job in range(12)
+        ], [(0, 5), (5, 10), (10, 20), (20, 30), (30, 40), (40, 50), (50, 60),
+            (60, 70), (70, 80), (80, 90), (0, 5), (5, 10)])
+
+    def test_single_glauber_events_record_their_centrality(self):
+        self.glauber()
+        self.assert_exit(self.submit(first_event=1), 0)
+        with h5py.File(self.job/"EVENT_RESULTS_1/spvn_results_1.h5") as output:
+            attributes = output["spvn_results_1"].attrs
+            self.assertEqual(attributes["centrality"], b"90-91")
+            self.assertNotIn("n_averaged_events", attributes)
+
     def test_osg_wrapper_restages_checkpoint_after_restart(self):
         self.write("checkpoint/EVENT_RESULTS_3.tar.gz", "checkpoint fixture")
         self.write("playground/event_0/submit_job.script",

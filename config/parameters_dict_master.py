@@ -256,6 +256,26 @@ mcglauber_dict = {
     # 4: deceleration with LEXUS sampled rapidit loss (dtau = 0.5 fm, m/sigma fluctuates)
     'tau_form_mean': 0.5,
     'tau_form_fluct_gamma_beta': 1.0,
+    # event-averaged string source for MUSIC's Initial_profile 132. MUSIC's
+    # Initial_profile 132 switches it on (event_averaged_source = 1), and
+    # the string source settings of 3dMCGlauber (string_source_sigma_x,
+    # string_source_sigma_eta, stringTransverseShiftFrac, string_tilt_update,
+    # stringPreEqFlowFactor, baryon_rest_mass, electric_charge_rest_mass)
+    # are then set from MUSIC's (see configure_event_averaged_source)
+    'event_averaged_source': 0,  # 1: write the event-averaged source
+    'averaged_source_nev': 1000,  # number of events averaged into a source
+    'averaged_source_file': "event_averaged_source.dat",  # float32 table
+    # grid of the source, which MUSIC uses as its hydro grid; centred at 0,
+    # size = distance between the first and last cell centres
+    'averaged_source_eta_size': 16.,  # eta_s size
+    'averaged_source_neta': 161,  # number of points in eta_s
+    'averaged_source_x_size': 30.,  # x size (fm)
+    'averaged_source_nx': 151,  # number of points in x
+    'averaged_source_y_size': 30.,  # y size (fm)
+    'averaged_source_ny': 151,  # number of points in y
+    'averaged_source_align': 1,  # 1: shift each event to the centroid of
+    # its mid-rapidity strings and rotate its Psi_2 onto +x; 0: no alignment
+    'averaged_source_eta_window': 0.5,  # |eta_s| window of those strings
 }
 
 # KoMPoST
@@ -287,7 +307,7 @@ kompost_dict = {
     },
 }
 
-# MUSIC: every input parameter of the pinned MUSIC (e1542f8). The entries
+# MUSIC: every input parameter of the pinned MUSIC (11f1d44). The entries
 # not tuned for iEBE-MUSIC have MUSIC's own default values, so listing them
 # does not change a run. Inputs whose MUSIC default follows from another input
 # are left as comments: setting them here would fix that default.
@@ -311,6 +331,10 @@ music_dict = {
     #   -- 113: event-by-event TA TB version of 112 (arXiv:2203.15718)
     # 13: dynamical initialization (3dMCGlauber_dynamical)
     #   -- 131: 3dMCGlauber with zero nucleus thickness
+    #   -- 132: event-averaged string source of 3dMCGlauber, deposited at
+    #           Initial_time_tau_0 on the grid of its file (the grid
+    #           settings below are not used); 3dMCGlauber averages
+    #           averaged_source_nev events of the centrality class
     'dynamicGridDetermination': 1,  # size the grid from the strings (13, 131)
     'output_initial_density_profiles': 0,  # output the initial 3D densities
     'initialize_with_entropy': 0,  # 0: initialize with energy density
@@ -1045,12 +1069,67 @@ def derived_from(name):
     return "maxTime of IPGlasma"
 
 
+def configure_event_averaged_source():
+    """MUSIC's Initial_profile 132 reads the event-averaged string source
+    that 3dMCGlauber writes with event_averaged_source = 1. Switch it on, and
+    set the string source settings of 3dMCGlauber from MUSIC's, so that the
+    averaged source is the one MUSIC's own string source would deposit."""
+    averaged = music_dict.get('Initial_profile') == 132
+    if not averaged:
+        if (initial_state_type.startswith("3DMCGlauber")
+                and int(mcglauber_dict['event_averaged_source']) != 0):
+            sys.exit("\U0001F6AB  event_averaged_source = {} needs MUSIC's "
+                     "Initial_profile 132 (it is {}).".format(
+                         mcglauber_dict['event_averaged_source'],
+                         music_dict.get('Initial_profile')))
+        return
+    if initial_state_type != "3DMCGlauber_dynamical":
+        sys.exit("\U0001F6AB  Initial_profile 132 needs initial_state_type "
+                 "3DMCGlauber_dynamical (it is {}).".format(initial_state_type))
+    if mcglauber_dict['database_name'] not in ("self", "fixCentrality"):
+        sys.exit("\U0001F6AB  Initial_profile 132 averages events that "
+                 "3dMCGlauber generates in the job: set database_name to self "
+                 "(centrality bins from the job number) or fixCentrality "
+                 "(cenMin, cenMax).")
+    if music_dict['Initial_Distribution_input_filename'] != (
+            AVERAGED_SOURCE_MUSIC_FILE):
+        sys.exit("\U0001F6AB  With Initial_profile 132 the driver stages the "
+                 "averaged source as {}; remove "
+                 "Initial_Distribution_input_filename = {}.".format(
+                     AVERAGED_SOURCE_MUSIC_FILE,
+                     music_dict['Initial_Distribution_input_filename']))
+    nev = mcglauber_dict['averaged_source_nev']
+    if int(nev) != nev or nev < 1:
+        sys.exit("\U0001F6AB  averaged_source_nev must be a positive integer "
+                 "(it is {}).".format(nev))
+    mcglauber_dict['averaged_source_nev'] = int(nev)
+    if ('event_averaged_source' in explicit_mcglauber_keys
+            and int(mcglauber_dict['event_averaged_source']) != 1):
+        sys.exit("\U0001F6AB  Initial_profile 132 needs "
+                 "event_averaged_source = 1 in 3dMCGlauber (it is {}).".format(
+                     mcglauber_dict['event_averaged_source']))
+    mcglauber_dict['event_averaged_source'] = 1
+    for glauber_key, music_key in averaged_source_music_keys.items():
+        value = music_dict[music_key]
+        if (glauber_key in explicit_mcglauber_keys
+                and float(mcglauber_dict[glauber_key]) != float(value)):
+            sys.exit("\U0001F6AB  mcglauber_dict {} = {} differs from "
+                     "music_dict {} = {}. With Initial_profile 132 the "
+                     "averaged source is made with MUSIC's setting; remove "
+                     "it from mcglauber_dict.".format(
+                         glauber_key, mcglauber_dict[glauber_key], music_key,
+                         value))
+        mcglauber_dict[glauber_key] = value
+
+
 def set_derived_settings():
     """Sets the KoMPoST and MUSIC settings that follow from the IPGlasma
     output and from tOut of KoMPoST. A value that the user file sets for them
     must fit the user file's own settings, and one that the parameter file
     sets must fit the final settings; a parameter file that changes e.g.
-    maxTime moves the settings that follow from it."""
+    maxTime moves the settings that follow from it. Also sets the 3dMCGlauber
+    settings of an event-averaged source (Initial_profile 132)."""
+    configure_event_averaged_source()
     derived = derived_settings(ipglasma_dict,
                                kompost_dict['KoMPoSTInputs']['tOut'])
     if not derived:
@@ -1095,6 +1174,22 @@ module_dict_names = ("ipglasma_dict", "kompost_dict", "mcglauber_dict",
 user_file = ""
 initial_state_type = ""
 user_parameter_keys = set()
+# the mcglauber_dict keys that the user file or the parameter file sets
+explicit_mcglauber_keys = set()
+
+# Initial_profile 132: MUSIC reads the event-averaged string source of
+# 3dMCGlauber. The source must be made with MUSIC's string source settings:
+# {3dMCGlauber key: MUSIC key}
+averaged_source_music_keys = {
+    'string_source_sigma_x': 'string_source_sigma_x',
+    'string_source_sigma_eta': 'string_source_sigma_eta',
+    'stringTransverseShiftFrac': 'stringTransverseShiftFrac',
+    'string_tilt_update': 'string_tilt_update',
+    'stringPreEqFlowFactor': 'stringPreEqFlowFactor',
+    'baryon_rest_mass': 'string_baryon_rest_mass',
+    'electric_charge_rest_mass': 'string_charge_rest_mass',
+}
+AVERAGED_SOURCE_MUSIC_FILE = "initial/event_averaged_source.dat"
 
 
 def dictionary_keys(dictionaries):
@@ -1196,6 +1291,7 @@ def update_parameters_dict(par_dict_path, ran_seed):
                 kompost_dict['KoMPoSTInputs']['tOut'])
     else:
         mcglauber_dict.update(parameters_dict.mcglauber_dict)
+        explicit_mcglauber_keys.update(parameters_dict.mcglauber_dict)
 
         mcglauber_dict['seed'] = ran_seed  # set random seed
 
@@ -1203,7 +1299,10 @@ def update_parameters_dict(par_dict_path, ran_seed):
             parameters_dict.music_dict['Initial_profile'] = 13
         if 'Initial_Distribution_input_filename' not in parameters_dict.music_dict:
             parameters_dict.music_dict[
-                'Initial_Distribution_input_filename'] = 'initial/strings.dat'
+                'Initial_Distribution_input_filename'] = (
+                    AVERAGED_SOURCE_MUSIC_FILE
+                    if parameters_dict.music_dict['Initial_profile'] == 132 else
+                    'initial/strings.dat')
         if 'boost_invariant' not in parameters_dict.music_dict:
             parameters_dict.music_dict['boost_invariant'] = 0
 
@@ -1481,6 +1580,7 @@ def update_parameters_bayesian(bayes_file):
         if key in mcglauber_dict.keys():
             mcglauber_dict[key] = number_value(key, val, mcglauber_dict[key],
                                                bayes_file)
+            explicit_mcglauber_keys.add(key)
             paramApplied = True
 
         for section_name, section in kompost_dict.items():

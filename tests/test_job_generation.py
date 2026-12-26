@@ -171,6 +171,54 @@ class JobGenerationTests(TestCase):
         self.assertIn("samples=particle_samples.gz\n", script)
         self.assertIn("particles=particle_samples.gz\n", script)
 
+    def test_event_averaged_source_follows_music_string_settings(self):
+        with self.parameters.open("a") as config:
+            config.write("music_dict = {'Initial_profile': 132, "
+                         "'string_source_sigma_x': 0.4, "
+                         "'string_baryon_rest_mass': 0.3}\n"
+                         "mcglauber_dict = {'averaged_source_nev': 25}\n")
+        bayes = self.directory/"design point.txt"
+        bayes.write_text("string_source_sigma_x 0.6\n")
+        self.assert_exit(self.generate("-b", bayes), 0)
+        job = self.work/"event_0"
+        glauber = dict(
+            line.split(None, 1)
+            for line in (job/"3dMCGlauber/input").read_text().splitlines())
+        self.assertEqual(glauber["event_averaged_source"], "1")
+        self.assertEqual(glauber["averaged_source_nev"], "25")
+        # The parameter file changes MUSIC's setting, and the source follows.
+        self.assertEqual(glauber["string_source_sigma_x"], "0.6")
+        self.assertEqual(glauber["baryon_rest_mass"], "0.3")
+        self.assertEqual(glauber["string_source_sigma_eta"], "0.5")
+        music = (job/"MUSIC/music_input_mode_2").read_text()
+        self.assertIn(
+            "Initial_Distribution_input_filename  "
+            "initial/event_averaged_source.dat\n", music)
+
+        for extra in ("mcglauber_dict['baryon_rest_mass'] = 0.1\n",
+                      "mcglauber_dict['database_name'] = 'db.h5'\n",
+                      "mcglauber_dict['averaged_source_nev'] = 0\n"):
+            parameters = self.directory/"conflict.py"
+            parameters.write_text(self.parameters.read_text() + extra)
+            shutil.rmtree(self.work, ignore_errors=True)
+            result = self.run_command([
+                sys.executable, self.package/"generate_jobs.py", "-par",
+                parameters, "-w", self.work
+            ])
+            self.assertNotEqual(result.returncode, 0, extra)
+            self.assertFalse(self.work.exists(), extra)
+
+        parameters = self.directory/"single events.py"
+        parameters.write_text(
+            "control_dict = {'initial_state_type': '3DMCGlauber_dynamical'}\n"
+            "mcglauber_dict = {'event_averaged_source': 1}\n")
+        result = self.run_command([
+            sys.executable, self.package/"generate_jobs.py", "-par", parameters,
+            "-w", self.directory/"single"
+        ])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Initial_profile 132", result.stdout + result.stderr)
+
     def test_smash_forces_binary_transport_and_keeps_spin_sampling_disabled(self):
         with self.parameters.open("a") as config:
             config.write("control_dict['afterburner_type'] = 'SMASH'\n"

@@ -46,6 +46,17 @@ STAGE_COMPLETE = ".complete"
 # same stride is written into run_afterburner.sh by generate_jobs.py.
 SEED_RANGE = 1 << 30
 SEED_STRIDE = 0x9E3779B1
+# Centrality classes (%) of the event-averaged sources (3D-Glauber
+# event_averaged_source = 1, MUSIC Initial_profile 132) with database self.
+# Job k, that is the job whose first event is k*n_hydro, uses the class
+# k mod 10 for all of its events.
+CENTRALITY_EDGES = (0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90)
+AVERAGED_SOURCE_CENTRALITIES = tuple(
+    zip(CENTRALITY_EDGES[:-1], CENTRALITY_EDGES[1:]))
+# MUSIC reads the averaged source from here (Initial_profile 132; see
+# AVERAGED_SOURCE_MUSIC_FILE in config/parameters_dict_master.py)
+AVERAGED_SOURCE_MUSIC_INPUT = Path("MUSIC", "initial",
+                                   "event_averaged_source.dat")
 
 
 # With --pipeline_hydro, a producer thread runs the initial state, KoMPoST and
@@ -206,14 +217,66 @@ def stage_seed(base_seed, stage, index=0):
     return 1 + (start + index*SEED_STRIDE) % SEED_RANGE
 
 
-def input_seed(filename, parameter):
-    """Read the base seed from a "name value" or "name = value" input file."""
+def input_value(filename, parameter, default=None):
+    """Read a value from a "name value" or "name = value" input file."""
     if Path(filename).is_file():
         for line in Path(filename).read_text().splitlines():
             fields = line.split("#", 1)[0].replace("=", " ").split()
             if len(fields) > 1 and fields[0] == parameter:
-                return int(float(fields[1]))
-    return -1
+                return fields[1]
+    return default
+
+
+def input_seed(filename, parameter):
+    """Read the base seed from a "name value" or "name = value" input file."""
+    return int(float(input_value(filename, parameter, -1)))
+
+
+def glauber_averaged_source():
+    """Return (number of events, file name) of the event-averaged source
+    that 3D-Glauber writes, or None if it generates single events."""
+    settings = Path("3dMCGlauber", "input")
+    if int(float(input_value(settings, "event_averaged_source", 0))) != 1:
+        return None
+    nev = int(float(input_value(settings, "averaged_source_nev", 1000)))
+    return nev, input_value(settings, "averaged_source_file",
+                            "event_averaged_source.dat")
+
+
+def averaged_source_centrality(hydro_id0, n_hydro):
+    """The centrality class (%) of the averaged sources of a job.
+
+    Every job runs n_hydro events from hydro_id0 = first_event + k*n_hydro,
+    so with first_event = 0 its index is k: consecutive jobs (OSG processes)
+    loop through AVERAGED_SOURCE_CENTRALITIES.
+    """
+    index = int(hydro_id0) // max(int(n_hydro), 1)
+    return AVERAGED_SOURCE_CENTRALITIES[index
+                                        % len(AVERAGED_SOURCE_CENTRALITIES)]
+
+
+def glauber_centrality(database, event_id, para_dict):
+    """Return the 3D-Glauber centrality cut (cenMin, cenMax) of an event.
+
+    With database self, an averaged source uses the class of its job and a
+    single event a 1% bin from its ID (mapEventIdToCentrality). With
+    fixCentrality, the cut is cenMin and cenMax of 3dMCGlauber/input.
+    """
+    if database == "self":
+        if glauber_averaged_source() is not None:
+            return averaged_source_centrality(para_dict['hydro_id0'],
+                                              para_dict['n_hydro'])
+        cen_min = mapEventIdToCentrality(int(event_id),
+                                         para_dict.get('pipeline_hydro', False))
+        return cen_min, cen_min + 1
+    settings = Path("3dMCGlauber", "input")
+    return (float(input_value(settings, "cenMin",
+                              0)), float(input_value(settings, "cenMax", 100)))
+
+
+def centrality_file(final_results_folder, event_id):
+    """The centrality cut of a 3D-Glauber event, for the HDF5 attributes."""
+    return Path(final_results_folder, f"centrality_{event_id}.dat")
 
 
 def glauber_seed(event_id, seed_add):
@@ -236,25 +299,43 @@ def toolkit_parameter(parameter):
 
 
 def stage_local_glauber_event(database, initial_type, event_id, seed_add,
-                             final_results_folder, pack_centrality=False):
+                              final_results_folder, centrality):
     """Use the event archive as the source of truth for the Glauber inputs.
 
-    pack_centrality selects the centrality mapping of the pipelined workflow
-    (see mapEventIdToCentrality).
+    centrality is the (cenMin, cenMax) cut of the event (glauber_centrality).
+    With event_averaged_source = 1 in 3dMCGlauber/input, 3D-Glauber averages
+    the string sources of averaged_source_nev events of that class into one
+    source for MUSIC (Initial_profile 132).
     """
     dynamical = initial_type == "3DMCGlauber_dynamical"
-    model_output = "strings" if dynamical else "participants"
-    initial_name = (f"strings_{event_id}.dat" if dynamical
-                    else f"participants_event_{event_id}.dat")
+    averaged = glauber_averaged_source() if dynamical else None
     results = Path(final_results_folder)
-    initial_file = results / initial_name
-    generated_initial = f"{model_output}_event_0.dat"
-    archived = {
-        generated_initial: initial_file,
-        "spectators_event_0.dat": results / f"spectators_{event_id}.dat",
-        "binaryCollisions_event_0.dat": (
-            results / f"binaryCollisions_event_{event_id}.dat"),
-    }
+    if averaged is not None:
+        nev, generated_initial = averaged
+        initial_file = results/f"event_averaged_source_{event_id}.dat"
+        archived = {
+            "events_summary.dat":
+                (results/f"averaged_events_summary_{event_id}.dat"),
+        }
+        music_input = AVERAGED_SOURCE_MUSIC_INPUT
+    else:
+        nev = 1
+        model_output = "strings" if dynamical else "participants"
+        initial_name = (f"strings_{event_id}.dat"
+                        if dynamical else f"participants_event_{event_id}.dat")
+        initial_file = results/initial_name
+        generated_initial = f"{model_output}_event_0.dat"
+        archived = {
+            "spectators_event_0.dat":
+                results/f"spectators_{event_id}.dat",
+            "binaryCollisions_event_0.dat":
+                (results/f"binaryCollisions_event_{event_id}.dat"),
+        }
+        music_input = Path(
+            "MUSIC", "initial",
+            "strings.dat" if dynamical else "participants_event.dat")
+    archived[generated_initial] = initial_file
+    cut_file = centrality_file(results, event_id)
     shift_file = results / "rapidity_shift.dat"
     shift_required = (dynamical
                       and toolkit_parameter("readRapidityShiftFromFile") == 1)
@@ -268,7 +349,7 @@ def stage_local_glauber_event(database, initial_type, event_id, seed_add,
         discard_hydro_dependents(results, event_id)
         shutil.rmtree(results / f"hydro_results_{event_id}", ignore_errors=True)
         glauber_folder = Path("3dMCGlauber")
-        for filename in (*archived.values(), shift_file):
+        for filename in (*archived.values(), shift_file, cut_file):
             filename.unlink(missing_ok=True)
         for output in (*archived, "rapidity_shift.dat"):
             (glauber_folder / output).unlink(missing_ok=True)
@@ -278,15 +359,19 @@ def stage_local_glauber_event(database, initial_type, event_id, seed_add,
                     for filename in folder.glob(pattern):
                         filename.unlink()
 
-        command = ["./3dMCGlb.e", "1", "input",
-                   str(glauber_seed(event_id, seed_add))]
+        command = [
+            "./3dMCGlb.e",
+            str(nev), "input",
+            str(glauber_seed(event_id, seed_add))
+        ]
+        cen_min, cen_max = centrality
         if database == "self":
-            cen_min = mapEventIdToCentrality(event_id, pack_centrality)
-            command.extend([f"cenMin={cen_min}", f"cenMax={cen_min + 1}"])
-            print(
-                f"Event {event_id}: 3D-Glauber centrality "
-                f"{cen_min:g}-{cen_min + 1:g}%",
-                flush=True)
+            command.extend([f"cenMin={cen_min}", f"cenMax={cen_max}"])
+        print(f"Event {event_id}: 3D-Glauber centrality "
+              f"{cen_min:g}-{cen_max:g}%" +
+              (f", source averaged over {nev} events"
+               if averaged is not None else ""),
+              flush=True)
         if call(command, cwd=glauber_folder) != 0:
             return False, str(initial_file)
         if (not nonempty_file(glauber_folder / generated_initial)
@@ -302,9 +387,11 @@ def stage_local_glauber_event(database, initial_type, event_id, seed_add,
                     shutil.move(filename, results / filename.name)
         for output, filename in archived.items():
             shutil.move(glauber_folder / output, filename)
+        cut_file.write_text(
+            "# cenMin(%)  cenMax(%)  number_of_averaged_events\n"
+            f"{cen_min:g}  {cen_max:g}  {nev if averaged is not None else 0}\n")
 
-    music_input = "strings.dat" if dynamical else "participants_event.dat"
-    shutil.copyfile(initial_file, Path("MUSIC", "initial", music_input))
+    shutil.copyfile(initial_file, music_input)
     return True, str(initial_file)
 
 
@@ -326,9 +413,16 @@ def stage_toolkit_rapidity_shift(para_dict, final_results_folder):
         shutil.copyfile(shift_file, toolkit_shift)
 
 
-def get_initial_condition(database, initial_type, event_id, seed_add,
-                          final_results_folder, pack_centrality=False):
-    """Fetch or generate the initial state and stage it for the next code."""
+def get_initial_condition(database,
+                          initial_type,
+                          event_id,
+                          seed_add,
+                          final_results_folder,
+                          centrality=None):
+    """Fetch or generate the initial state and stage it for the next code.
+
+    centrality is the 3D-Glauber cut of an event generated in the job.
+    """
     if "IPGlasma" in initial_type:
         local_folder = Path("ipglasma", "ipglasma_results")
         results = Path(final_results_folder, f"ipglasma_results_{event_id}")
@@ -371,7 +465,7 @@ def get_initial_condition(database, initial_type, event_id, seed_add,
                 or database in ("self", "fixCentrality")):
             return stage_local_glauber_event(database, initial_type, event_id,
                                              seed_add, final_results_folder,
-                                             pack_centrality)
+                                             centrality)
         filename = fecth_an_3DMCGlauber_event(database, event_id)
         shutil.copyfile(filename, "MUSIC/initial/strings.dat")
         return True, filename
@@ -759,6 +853,7 @@ def zip_results_into_hdf5(final_results_folder, event_id, para_dict):
         "nB_etas_distribution_*.dat",
         "nQ_etas_distribution_*.dat",
         "ecc_ed_*.dat",
+        f"averaged_events_summary_{event_id}.dat",
     ]
 
     hydro_info_filepattern = [
@@ -817,10 +912,20 @@ def zip_results_into_hdf5(final_results_folder, event_id, para_dict):
 
     target = event / f"{results_name}.h5"
     temporary = target.with_suffix(".h5.tmp")
+    cut_file = centrality_file(event, event_id)
     print(f"[{time.asctime()}] Packaging {spvnfolder} in HDF5", flush=True)
     try:
         with h5py.File(temporary, "w") as archive:
             group = archive.create_group(results_name)
+            if cut_file.is_file():
+                # The 3D-Glauber centrality cut of the event (%), and for an
+                # event-averaged source the number of events averaged
+                cut = np.atleast_1d(np.loadtxt(cut_file))
+                group.attrs["centrality_min"] = cut[0]
+                group.attrs["centrality_max"] = cut[1]
+                group.attrs["centrality"] = np.bytes_(f"{cut[0]:g}-{cut[1]:g}")
+                if len(cut) > 2 and cut[2] > 0:
+                    group.attrs["n_averaged_events"] = int(cut[2])
             for name, filename in files.items():
                 if "usedParameters" in name:
                     with filename.open() as params:
@@ -847,6 +952,10 @@ def zip_results_into_hdf5(final_results_folder, event_id, para_dict):
 
     for filename in archived_sources:
         filename.unlink(missing_ok=True)
+    cut_file.unlink(missing_ok=True)
+    # The averaged source is too large for the event archive; a copy stays
+    # with the hydro results when they are saved.
+    (event/f"event_averaged_source_{event_id}.dat").unlink(missing_ok=True)
     shutil.rmtree(spvnfolder, ignore_errors=True)
     return True
 
@@ -966,10 +1075,16 @@ def prepare_event(para_dict_, event_id):
         f"[{time.asctime()}] Event {event_id}: getting initial conditions ...",
         flush=True)
     try:
-        init_status, ifile = get_initial_condition(
-            initial_condition, initial_type, int(event_id),
-            para_dict_['seed_add'], final_results_folder,
-            para_dict_.get('pipeline_hydro', False))
+        centrality = None
+        if (initial_type.startswith("3DMCGlauber")
+                and initial_condition in ("self", "fixCentrality")):
+            centrality = glauber_centrality(initial_condition, event_id,
+                                            para_dict_)
+        init_status, ifile = get_initial_condition(initial_condition,
+                                                   initial_type, int(event_id),
+                                                   para_dict_['seed_add'],
+                                                   final_results_folder,
+                                                   centrality)
         if init_status and initial_type == "3DMCGlauber_consttau":
             filename = path.basename(ifile)
             shutil.copyfile(ifile, "MUSIC/initial/initial_TA.dat")
@@ -1003,10 +1118,18 @@ def prepare_event(para_dict_, event_id):
     if (initial_type == "3DMCGlauber_dynamical"
             and initial_condition in ("self", "fixCentrality")):
         # Retain the initial strings alongside saved hydrodynamic results.
-        shutil.copyfile(
-            ifile,
-            path.join(final_results_folder, hydro_folder_name,
-                      f"strings_{event_id}.dat"))
+        # The averaged source (132 MB by default) is kept there only if the
+        # hydro results are saved.
+        if glauber_averaged_source() is None:
+            shutil.copyfile(
+                ifile,
+                path.join(final_results_folder, hydro_folder_name,
+                          f"strings_{event_id}.dat"))
+        elif para_dict_['save_hydro']:
+            shutil.copyfile(
+                ifile,
+                path.join(final_results_folder, hydro_folder_name,
+                          path.basename(ifile)))
     return {**state, "status": "hydro_ready", "hydro": hydro_folder_name}
 
 
