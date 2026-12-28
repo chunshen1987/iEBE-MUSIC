@@ -40,7 +40,7 @@ get_pinned https://github.com/chunshen1987/iSS \
 
 # download hadronic afterner (dev branch)
 get_pinned https://github.com/chunshen1987/hadronic_afterburner_toolkit \
-    fc4a1c6ec2c3c8e658e2f033adf6afcc56cd4af2 hadronic_afterburner_toolkit_code
+    c3d5aa1b17af154eef16c13f135a48280d944fe3 hadronic_afterburner_toolkit_code
 
 # download nucleus configurations for 3D-Glauber
 (cd 3dMCGlauber_code/tables; bash download_nucleusTables.sh;)
