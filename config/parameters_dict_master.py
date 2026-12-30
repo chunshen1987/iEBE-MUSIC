@@ -24,6 +24,10 @@ control_dict = {
     'compute_photon_emission':
         False,  # flag to compute EM radiation from hydrodynamic medium
     'compute_polarization': False,  # flag to save spin polarization results
+    # boundaries (%) of the centrality classes that the jobs loop through with
+    # MUSIC's Initial_profile 132 and 3DMCGlauber database_name self, e.g.
+    # [0, 10, 20, 40]; None: 0, 5, 10, 20, 30, ..., 90
+    'averaged_source_centrality_edges': None,
     'EOSType': 0,
     'EOSId': 0,
     'EOSFileName': "EoS.pkl",
@@ -1069,12 +1073,32 @@ def derived_from(name):
     return "maxTime of IPGlasma"
 
 
+def check_centrality_edges(averaged):
+    """Stop if averaged_source_centrality_edges is not a list of increasing
+    centrality boundaries, or if the run would not use it"""
+    edges = control_dict['averaged_source_centrality_edges']
+    if edges is None:
+        return
+    if not averaged or mcglauber_dict['database_name'] != "self":
+        sys.exit("\U0001F6AB  averaged_source_centrality_edges needs MUSIC's "
+                 "Initial_profile 132 and database_name self in "
+                 "mcglauber_dict.")
+    if (not isinstance(edges, (list, tuple)) or len(edges) < 2
+            or not all(isinstance(edge, (int, float)) for edge in edges)
+            or not 0 <= edges[0] or not edges[-1] <= 100
+            or not all(low < high for low, high in zip(edges, edges[1:]))):
+        sys.exit("\U0001F6AB  averaged_source_centrality_edges must be a list "
+                 "of at least two increasing numbers between 0 and 100 "
+                 "(it is {}).".format(edges))
+
+
 def configure_event_averaged_source():
     """MUSIC's Initial_profile 132 reads the event-averaged string source
     that 3dMCGlauber writes with event_averaged_source = 1. Switch it on, and
     set the string source settings of 3dMCGlauber from MUSIC's, so that the
     averaged source is the one MUSIC's own string source would deposit."""
     averaged = music_dict.get('Initial_profile') == 132
+    check_centrality_edges(averaged)
     if not averaged:
         if (initial_state_type.startswith("3DMCGlauber")
                 and int(mcglauber_dict['event_averaged_source']) != 0):

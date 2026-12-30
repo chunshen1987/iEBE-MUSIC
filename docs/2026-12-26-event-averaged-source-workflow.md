@@ -1,6 +1,6 @@
 # Event-averaged string sources (MUSIC Initial_profile 132) in the workflow
 
-Date: 2026-12-26
+Date: 2026-12-26 (updated 2026-12-29: user-defined centrality classes)
 
 ## Scope
 
@@ -84,8 +84,8 @@ MUSIC (`5e2d68e`, `4c4bbda`, `11f1d44`):
 `codes/hydro_plus_transport_driver.py`:
 
 - The driver reads `event_averaged_source`, `averaged_source_nev` and
-  `averaged_source_file` from `3dMCGlauber/input`. Its command-line arguments
-  are unchanged.
+  `averaged_source_file` from `3dMCGlauber/input`. Its only new
+  command-line option is `--centrality_edges` (2026-12-29, below).
 - In averaged mode it runs `./3dMCGlb.e <averaged_source_nev> input <seed> cenMin=.. cenMax=..`.
   - The seed is `glauber_seed(event_id)`, as for single events, so each
     event of a job averages a different, independent set of collisions.
@@ -104,6 +104,19 @@ MUSIC (`5e2d68e`, `4c4bbda`, `11f1d44`):
     OSG scripts need no change.
   - With `first_event` not a multiple of `n_hydro`, consecutive jobs still
     take consecutive classes, starting from another class.
+  - **User-defined classes (2026-12-29).** The list above is the default.
+    `averaged_source_centrality_edges` in `control_dict`, e.g.
+    `[0, 10, 20, 40]`, replaces it. The generator passes it to the driver as
+    `--centrality_edges=0,10,20,40`, and job k uses class
+    `k mod (number of classes)`. The classes are contiguous, and the
+    boundaries may be fractional.
+    - The list needs at least two increasing numbers between 0 and 100. A bad
+      list stops job generation, and the driver exits with status 2.
+    - The same happens if the list is set without `Initial_profile 132` or
+      with `database_name` other than `self`, where it would have no effect.
+    - A container campaign needs an image with this version of the code.
+    - An event that restarts with its archived source keeps the class the
+      source was made with.
   - With `fixCentrality`, the class is `cenMin`–`cenMax` of the input.
   - Single events (`Initial_profile 13`/`131`) keep the 1% bins of
     `mapEventIdToCentrality`.
@@ -167,6 +180,11 @@ Demonstrated:
   - `test_single_glauber_events_record_their_centrality`: a single event
     (event 1, bin 90–91%) gets the `centrality` attribute and no
     `n_averaged_events`.
+- User-defined classes (2026-12-29): all 80 tests pass, with stub executables.
+  `test_centrality_edges_replace_the_default_classes` checks that job 3 with
+  `[0, 2.5, 40]` runs `cenMin=2.5 cenMax=40`, with and without
+  `--pipeline_hydro`, and records `2.5-40` in the HDF5 group. Bad lists, and
+  lists that the run would not use, stop the driver and job generation.
 - **Real 3dMCGlauber.** 3dMCGlauber `10b9883` was built locally (macOS,
   Homebrew g++-15; Apple clang lacks `std::cyl_bessel_k`). It was run through
   the driver's `stage_local_glauber_event`, with the input that
@@ -203,6 +221,7 @@ Not run:
   iSS and transport seeds. Observables from these runs are averages over
   sources, not over events.
 - In averaged mode, the class comes from the job, not from the event ID. A
-  campaign needs 10 jobs, or a multiple of 10, to cover the classes evenly.
+  campaign needs 10 jobs, or a multiple of 10, to cover the default classes
+  evenly (with user-defined classes, a multiple of their number).
 - The analysis kit still bins events in centrality by multiplicity. It does
   not read the new attributes.

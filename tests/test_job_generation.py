@@ -194,8 +194,30 @@ class JobGenerationTests(TestCase):
         self.assertIn(
             "Initial_Distribution_input_filename  "
             "initial/event_averaged_source.dat\n", music)
+        self.assertNotIn("--centrality_edges",
+                         (job/"submit_job.script").read_text())
 
-        for extra in ("mcglauber_dict['baryon_rest_mass'] = 0.1\n",
+        parameters = self.directory/"edges.py"
+        parameters.write_text(
+            self.parameters.read_text()
+            + "control_dict['averaged_source_centrality_edges'] = "
+            "[0, 2.5, 40]\n")
+        self.assert_exit(
+            self.run_command([
+                sys.executable, self.package/"generate_jobs.py", "-par",
+                parameters, "-w", self.directory/"edges"
+            ]), 0)
+        self.assertIn(
+            " --centrality_edges=0,2.5,40\n",
+            (self.directory/"edges/event_0/submit_job.script").read_text())
+
+        edges = "control_dict['averaged_source_centrality_edges'] = "
+        for extra in (edges + "[0, 20, 10]\n", edges + "[10]\n",
+                      edges + "'0,10'\n", edges + "[0, 110]\n",
+                      edges + "[0, 10]\n"
+                      "mcglauber_dict['database_name'] = 'fixCentrality'\n",
+                      edges + "[0, 10]\nmusic_dict['Initial_profile'] = 13\n",
+                      "mcglauber_dict['baryon_rest_mass'] = 0.1\n",
                       "mcglauber_dict['database_name'] = 'db.h5'\n",
                       "mcglauber_dict['averaged_source_nev'] = 0\n"):
             parameters = self.directory/"conflict.py"
