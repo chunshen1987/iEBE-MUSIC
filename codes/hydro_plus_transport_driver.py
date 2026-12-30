@@ -47,12 +47,13 @@ STAGE_COMPLETE = ".complete"
 # same stride is written into run_afterburner.sh by generate_jobs.py.
 SEED_RANGE = 1 << 30
 SEED_STRIDE = 0x9E3779B1
-# Default boundaries (%) of the centrality classes of the event-averaged
+# Default centrality classes (cenMin, cenMax) (%) of the event-averaged
 # sources (3D-Glauber event_averaged_source = 1, MUSIC Initial_profile 132)
-# with database self; --centrality_edges replaces them. Job k, that is the job
+# with database self; --centrality_bins replaces them. Job k, that is the job
 # whose first event is k*n_hydro, uses the class k mod (number of classes) for
 # all of its events.
-CENTRALITY_EDGES = (0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90)
+CENTRALITY_BINS = ((0, 5), (5, 10), (10, 20), (20, 30), (30, 40), (40, 50),
+                   (50, 60), (60, 70), (70, 80), (80, 90))
 # MUSIC reads the averaged source from here (Initial_profile 132; see
 # AVERAGED_SOURCE_MUSIC_FILE in config/parameters_dict_master.py)
 AVERAGED_SOURCE_MUSIC_INPUT = Path("MUSIC", "initial",
@@ -136,7 +137,7 @@ def print_usage():
           + "save_transport_flag seed_add compute_polarization_flag "
           + "compute_photons_flag enableCheckPoint afterburner_type "
           + "[kompost_output_tag] [--pipeline_hydro] "
-          + "[--centrality_edges=0,5,10,...]")
+          + "[--centrality_bins=0:5,5:10,...]")
 
 
 def fecth_an_3DMCGlauber_smooth_event(database_path, iev):
@@ -244,29 +245,32 @@ def glauber_averaged_source():
                             "event_averaged_source.dat")
 
 
-def parse_centrality_edges(text):
-    """Read comma-separated centrality boundaries (%), e.g. 0,5,10,20."""
-    try:
-        edges = tuple(float(edge) for edge in text.split(","))
-    except ValueError:
-        edges = ()
-    if (len(edges) < 2 or not 0 <= edges[0] or not edges[-1] <= 100
-            or not all(low < high for low, high in zip(edges, edges[1:]))):
-        raise argparse.ArgumentTypeError(
-            "needs at least two increasing, comma-separated numbers "
-            f"between 0 and 100 (it is {text!r})")
-    return tuple(int(edge) if edge.is_integer() else edge for edge in edges)
+def parse_centrality_bins(text):
+    """Read the centrality bins (%) cenMin:cenMax,..., e.g. 0:20,20:40,0:5."""
+    bins = []
+    for item in text.split(","):
+        try:
+            low, high = (float(value) for value in item.split(":"))
+        except ValueError:
+            low = high = -1
+        if not 0 <= low < high <= 100:
+            raise argparse.ArgumentTypeError(
+                "needs comma-separated bins cenMin:cenMax with "
+                f"0 <= cenMin < cenMax <= 100 (a bin is {item!r})")
+        bins.append(
+            tuple(int(value) if value.is_integer() else value
+                  for value in (low, high)))
+    return tuple(bins)
 
 
-def averaged_source_centrality(hydro_id0, n_hydro, edges=CENTRALITY_EDGES):
+def averaged_source_centrality(hydro_id0, n_hydro, bins=CENTRALITY_BINS):
     """The centrality class (%) of the averaged sources of a job.
 
     Every job runs n_hydro events from hydro_id0 = first_event + k*n_hydro,
     so with first_event = 0 its index is k: consecutive jobs (OSG processes)
-    loop through the classes between consecutive edges.
+    loop through the bins.
     """
-    index = int(hydro_id0) // max(int(n_hydro), 1) % (len(edges) - 1)
-    return edges[index], edges[index + 1]
+    return bins[int(hydro_id0) // max(int(n_hydro), 1) % len(bins)]
 
 
 def glauber_centrality(database, event_id, para_dict):
@@ -280,7 +284,7 @@ def glauber_centrality(database, event_id, para_dict):
         if glauber_averaged_source() is not None:
             return averaged_source_centrality(para_dict['hydro_id0'],
                                               para_dict['n_hydro'],
-                                              para_dict['centrality_edges'])
+                                              para_dict['centrality_bins'])
         cen_min = mapEventIdToCentrality(int(event_id),
                                          para_dict.get('pipeline_hydro', False))
         return cen_min, cen_min + 1
@@ -1271,8 +1275,8 @@ if __name__ == "__main__":
     # The only named options; the others are positional.
     option_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     option_parser.add_argument("--pipeline_hydro", action="store_true")
-    option_parser.add_argument("--centrality_edges",
-                               type=parse_centrality_edges)
+    option_parser.add_argument("--centrality_bins",
+                               type=parse_centrality_bins)
     options, positional = option_parser.parse_known_args()
     PIPELINE_HYDRO = options.pipeline_hydro
     sys.argv[1:] = positional
@@ -1319,11 +1323,11 @@ if __name__ == "__main__":
               flush=True)
         sys.exit(1)
 
-    if (options.centrality_edges is not None
+    if (options.centrality_bins is not None
             and (INITIAL_CONDITION_TYPE != "3DMCGlauber_dynamical"
                  or INITIAL_CONDITION_DATABASE != "self"
                  or glauber_averaged_source() is None)):
-        print("--centrality_edges needs event-averaged 3D-Glauber sources "
+        print("--centrality_bins needs event-averaged 3D-Glauber sources "
               "(MUSIC Initial_profile 132) with database self",
               flush=True)
         sys.exit(2)
@@ -1346,7 +1350,7 @@ if __name__ == "__main__":
         'afterburner_type': AFTERBURNER_TYPE,
         'kompost_filename': KOMPOST_FILENAME,
         'pipeline_hydro': PIPELINE_HYDRO,
-        'centrality_edges': options.centrality_edges or CENTRALITY_EDGES,
+        'centrality_bins': options.centrality_bins or CENTRALITY_BINS,
     }
 
     main(para_dict)

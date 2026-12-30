@@ -123,7 +123,7 @@ echo 'MUSIC solver diagnostic'
     def submit(self, initial_type="3DMCGlauber_dynamical", database="self",
                photons=False, polarization=False, afterburner="decay",
                first_event=0, n_hydro=1, pipeline=False,
-               centrality_edges=None):
+               centrality_bins=None):
         parameters = SimpleNamespace(
             control_dict=dict(save_ipglasma_results=False,
                               save_kompost_results=True,
@@ -131,7 +131,7 @@ echo 'MUSIC solver diagnostic'
                               save_UrQMD_files=True,
                               compute_polarization=polarization,
                               compute_photon_emission=photons,
-                              averaged_source_centrality_edges=centrality_edges),
+                              averaged_source_centrality_bins=centrality_bins),
             kompost_dict={"KoMPoSTInputs": {"OutputFileTag": "custom_kompost"}},
         )
         generate_jobs.generate_full_job_script(
@@ -706,7 +706,7 @@ printf 'start time' > music_input
         ], [(0, 5), (5, 10), (10, 20), (20, 30), (30, 40), (40, 50), (50, 60),
             (60, 70), (70, 80), (80, 90), (0, 5), (5, 10)])
 
-    def test_centrality_edges_replace_the_default_classes(self):
+    def test_centrality_bins_replace_the_default_classes(self):
         settings = "seed 5\nevent_averaged_source 1\naveraged_source_nev 25\n"
         self.write("3dMCGlauber/input", settings)
         self.executable(
@@ -726,7 +726,8 @@ printf 'start time' > music_input
         for pipeline in (False, True):
             shutil.rmtree(self.job/"EVENT_RESULTS_3", ignore_errors=True)
             self.assert_exit(
-                self.submit(first_event=3, centrality_edges=[0, 2.5, 40],
+                self.submit(first_event=3,
+                            centrality_bins=[[0, 2.5], [2.5, 40]],
                             pipeline=pipeline), 0)
             call = (self.job/"glauber_calls.txt").read_text().splitlines()[-1]
             self.assertEqual(call.split()[3:], ["cenMin=2.5", "cenMax=40"])
@@ -735,18 +736,29 @@ printf 'start time' > music_input
                 self.assertEqual(output["spvn_results_3"].attrs["centrality"],
                                  b"2.5-40")
 
+        # The bins may overlap
+        bins = ((0, 20), (20, 40), (0, 5), (5, 10))
+        self.assertEqual([
+            driver.averaged_source_centrality(job, 1, bins)
+            for job in range(5)
+        ], [(0, 20), (20, 40), (0, 5), (5, 10), (0, 20)])
+        self.assert_exit(self.submit(first_event=2, centrality_bins=bins), 0)
+        call = (self.job/"glauber_calls.txt").read_text().splitlines()[-1]
+        self.assertEqual(call.split()[3:], ["cenMin=0", "cenMax=5"])
+
         # Bad lists, and runs without averaged sources, stop before any event
-        for edges in ([10], [10, 5], [0, 5, 5], [0, 101], [-5, 10],
-                      [0, float("nan"), 10]):
-            result = self.submit(first_event=8, centrality_edges=edges)
+        for bad in ([10, 5], [5, 5], [0, 101], [-5, 10], [0, float("nan")],
+                    [float("nan"), 10]):
+            result = self.submit(first_event=8,
+                                 centrality_bins=[[0, 10], bad])
             self.assert_exit(result, 2)
-            self.assertIn("between 0 and 100", result.stderr)
+            self.assertIn("0 <= cenMin < cenMax <= 100", result.stderr)
         self.assert_exit(
             self.submit(first_event=8, database="fixCentrality",
-                        centrality_edges=[0, 10]), 2)
+                        centrality_bins=[[0, 10]]), 2)
         self.write("3dMCGlauber/input", "seed 5\n")
-        self.assert_exit(self.submit(first_event=8, centrality_edges=[0, 10]),
-                         2)
+        self.assert_exit(
+            self.submit(first_event=8, centrality_bins=[[0, 10]]), 2)
         self.assertFalse((self.job/"EVENT_RESULTS_8").exists())
 
     def test_single_glauber_events_record_their_centrality(self):

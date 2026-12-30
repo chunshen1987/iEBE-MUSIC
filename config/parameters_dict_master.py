@@ -24,10 +24,11 @@ control_dict = {
     'compute_photon_emission':
         False,  # flag to compute EM radiation from hydrodynamic medium
     'compute_polarization': False,  # flag to save spin polarization results
-    # boundaries (%) of the centrality classes that the jobs loop through with
+    # centrality bins [cenMin, cenMax] (%) that the jobs loop through with
     # MUSIC's Initial_profile 132 and 3DMCGlauber database_name self, e.g.
-    # [0, 10, 20, 40]; None: 0, 5, 10, 20, 30, ..., 90
-    'averaged_source_centrality_edges': None,
+    # [[0, 20], [20, 40], [0, 5]]; they may overlap.
+    # None: 0-5, 5-10, 10-20, 20-30, ..., 80-90
+    'averaged_source_centrality_bins': None,
     'EOSType': 0,
     'EOSId': 0,
     'EOSFileName': "EoS.pkl",
@@ -1073,23 +1074,27 @@ def derived_from(name):
     return "maxTime of IPGlasma"
 
 
-def check_centrality_edges(averaged):
-    """Stop if averaged_source_centrality_edges is not a list of increasing
-    centrality boundaries, or if the run would not use it"""
-    edges = control_dict['averaged_source_centrality_edges']
-    if edges is None:
+def check_centrality_bins(averaged):
+    """Stop if averaged_source_centrality_bins is not a list of bins
+    [cenMin, cenMax] with cenMin < cenMax, or if the run would not use it"""
+    bins = control_dict['averaged_source_centrality_bins']
+    if bins is None:
         return
     if not averaged or mcglauber_dict['database_name'] != "self":
-        sys.exit("\U0001F6AB  averaged_source_centrality_edges needs MUSIC's "
+        sys.exit("\U0001F6AB  averaged_source_centrality_bins needs MUSIC's "
                  "Initial_profile 132 and database_name self in "
                  "mcglauber_dict.")
-    if (not isinstance(edges, (list, tuple)) or len(edges) < 2
-            or not all(isinstance(edge, (int, float)) for edge in edges)
-            or not 0 <= edges[0] or not edges[-1] <= 100
-            or not all(low < high for low, high in zip(edges, edges[1:]))):
-        sys.exit("\U0001F6AB  averaged_source_centrality_edges must be a list "
-                 "of at least two increasing numbers between 0 and 100 "
-                 "(it is {}).".format(edges))
+    if not isinstance(bins, (list, tuple)) or len(bins) == 0:
+        sys.exit("\U0001F6AB  averaged_source_centrality_bins must be a list "
+                 "of bins [cenMin, cenMax], e.g. [[0, 20], [20, 40]] "
+                 "(it is {}).".format(bins))
+    for cen_bin in bins:
+        if (not isinstance(cen_bin, (list, tuple)) or len(cen_bin) != 2
+                or not all(isinstance(cen, (int, float)) for cen in cen_bin)
+                or not 0 <= cen_bin[0] < cen_bin[1] <= 100):
+            sys.exit("\U0001F6AB  Every bin of averaged_source_centrality_bins "
+                     "must be [cenMin, cenMax] with 0 <= cenMin < cenMax <= "
+                     "100 (a bin is {}).".format(cen_bin))
 
 
 def configure_event_averaged_source():
@@ -1098,7 +1103,7 @@ def configure_event_averaged_source():
     set the string source settings of 3dMCGlauber from MUSIC's, so that the
     averaged source is the one MUSIC's own string source would deposit."""
     averaged = music_dict.get('Initial_profile') == 132
-    check_centrality_edges(averaged)
+    check_centrality_bins(averaged)
     if not averaged:
         if (initial_state_type.startswith("3DMCGlauber")
                 and int(mcglauber_dict['event_averaged_source']) != 0):

@@ -222,10 +222,11 @@ def generate_full_job_script(cluster_name, folder_name, database, initial_type,
         str(control["compute_photon_emission"]), str(cluster_name == "osg"),
         quote(afterburner_type), quote(kompost_tag),
     ) + (("--pipeline_hydro",) if pipeline_hydro else ())
-    centrality_edges = control.get("averaged_source_centrality_edges")
-    if centrality_edges is not None:
-        arguments += ("--centrality_edges="
-                      + ",".join(f"{edge:g}" for edge in centrality_edges),)
+    centrality_bins = control.get("averaged_source_centrality_bins")
+    if centrality_bins is not None:
+        arguments += ("--centrality_bins="
+                      + ",".join(f"{cen_min:g}:{cen_max:g}"
+                                 for cen_min, cen_max in centrality_bins),)
     with open(path.join(folder_name, "submit_job.script"), "w") as script:
         write_script_header(cluster_name, script, n_threads,
                             path.basename(folder_name), walltime, launch_folder)
